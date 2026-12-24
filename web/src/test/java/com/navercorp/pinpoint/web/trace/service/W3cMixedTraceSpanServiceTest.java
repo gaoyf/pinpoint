@@ -42,14 +42,13 @@ import org.mockito.ArgumentMatchers;
 
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -78,7 +77,8 @@ class W3cMixedTraceSpanServiceTest {
         ServiceTypeRegistryService serviceTypeRegistryService = mock(ServiceTypeRegistryService.class);
         agentInfoService = mock(AgentInfoService.class);
 
-        when(serviceTypeRegistryService.findServiceType(any(Integer.class))).thenReturn(ServiceType.UNKNOWN);
+        when(serviceTypeRegistryService.findServiceType(anyInt())).thenReturn(ServiceType.UNKNOWN);
+        when(serviceTypeRegistryService.findServiceTypeByName(anyString())).thenReturn(ServiceType.UNKNOWN);
         when(agentInfoService.findAgentInfo(anyString(), anyLong(), anyLong())).thenReturn(null);
         when(apiMetaDataDao.getApiMetaData(ArgumentMatchers.<List<ApiMetaDataDao.ApiMetaDataKey>>any()))
                 .thenAnswer(invocation -> {
