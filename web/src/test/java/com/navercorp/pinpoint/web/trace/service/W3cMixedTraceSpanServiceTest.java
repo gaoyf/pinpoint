@@ -114,7 +114,7 @@ class W3cMixedTraceSpanServiceTest {
 
         stubTrace(w3cTraceId, w3cRoot, w3cChild);
         stubTrace(nativeTraceId, nativeChild);
-        when(linkIndexDao.select(any(byte[].class), anyCollection())).thenAnswer(invocation -> {
+        when(linkIndexDao.select(ArgumentMatchers.<byte[]>any(), anyCollection())).thenAnswer(invocation -> {
             byte[] traceId = invocation.getArgument(0);
             Collection<Long> parentSpanIds = invocation.getArgument(1);
             if (Arrays.equals(traceId, w3cTraceId.getId()) && parentSpanIds.contains(w3cChild.getSpanId())) {
@@ -196,7 +196,7 @@ class W3cMixedTraceSpanServiceTest {
 
     private void stubTrace(ServerTraceId transactionId, SpanBo... spans) {
         List<SpanBo> spanList = List.of(spans);
-        when(traceDao.selectSpan(ArgumentMatchers.eq(transactionId), any(ColumnGetCount.class)))
+        when(traceDao.selectSpan(ArgumentMatchers.eq(transactionId), ArgumentMatchers.<ColumnGetCount>any()))
                 .thenReturn(new FetchResult<>(spanList.size(), spanList));
     }
 
@@ -211,7 +211,7 @@ class W3cMixedTraceSpanServiceTest {
         span.setTransactionId(transactionId);
         span.setSpanId(spanId);
         span.setParentSpanId(parentSpanId);
-        span.setTraceTime(SpanVersion.TRACE_V1, startTime, 100);
+        span.setTraceTime((int) SpanVersion.TRACE_V1, startTime, 100);
         return span;
     }
 
