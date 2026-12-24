@@ -392,6 +392,9 @@ public class SpanServiceImpl implements SpanService {
             logger.warn("Failed to read W3C native trace links. traceId:{}", transactionId, e);
             return matchType;
         }
+        if (linksByParentSpanId == null || linksByParentSpanId.isEmpty()) {
+            return matchType;
+        }
 
         final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
         for (long parentSpanId : uniqueParentSpanIds) {
