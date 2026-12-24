@@ -40,6 +40,8 @@ class W3CTraceParentTest {
     void rejectNullOrMalformedTraceParent() {
         assertNull(W3CTraceParent.parse(null));
         assertNull(W3CTraceParent.parse(""));
+        assertNull(W3CTraceParent.parse(
+                "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01"));
         assertNull(W3CTraceParent.parse("00-4bf92f3577b34da6a3ce929d0e0e4736"));
         assertNull(W3CTraceParent.parse(
                 "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-0g"));
