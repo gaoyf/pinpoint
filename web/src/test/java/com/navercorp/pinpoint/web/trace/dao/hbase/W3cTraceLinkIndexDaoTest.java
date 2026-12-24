@@ -16,18 +16,33 @@
 
 package com.navercorp.pinpoint.web.trace.dao.hbase;
 
+import com.navercorp.pinpoint.common.hbase.HbaseOperations;
 import com.navercorp.pinpoint.common.hbase.HbaseTables;
+import com.navercorp.pinpoint.common.hbase.RowMapper;
+import com.navercorp.pinpoint.common.hbase.TableNameProvider;
 import com.navercorp.pinpoint.common.server.trace.ServerTraceId;
 import org.apache.hadoop.hbase.KeyValue;
+import org.apache.hadoop.hbase.TableName;
+import org.apache.hadoop.hbase.client.Get;
 import org.apache.hadoop.hbase.client.Result;
 import org.apache.hadoop.hbase.util.Bytes;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class W3cTraceLinkIndexDaoTest {
 
@@ -74,4 +89,51 @@ class W3cTraceLinkIndexDaoTest {
 
         assertTrue(W3cTraceLinkIndexDao.decode(result).isEmpty());
     }
+
+    @Test
+    void selectUsesOneMultiGetForAllDistinctParentSpanIds() throws Exception {
+        HbaseOperations hbaseOperations = mock(HbaseOperations.class);
+        TableNameProvider tableNameProvider = mock(TableNameProvider.class);
+        TableName tableName = TableName.valueOf("test:w3c_trace_link_index");
+        when(tableNameProvider.getTableName(HbaseTables.W3C_TRACE_LINK_INDEX.getTable())).thenReturn(tableName);
+
+        byte[] traceId = HexFormat.of().parseHex(TRACE_ID);
+        byte[] rowKey = Bytes.add(traceId, Bytes.toBytes(PARENT_SPAN_ID));
+        byte[] qualifier = Bytes.add(
+                Bytes.toBytes(NATIVE_TRANSACTION_ID),
+                new byte[]{0},
+                Bytes.toBytes(NATIVE_SPAN_ID));
+        Result linkedResult = Result.create(List.of(new KeyValue(
+                rowKey,
+                HbaseTables.W3C_TRACE_LINK_INDEX.getName(),
+                qualifier,
+                1234L,
+                KeyValue.Type.Put,
+                new byte[0])));
+
+        doAnswer(invocation -> {
+            List<Get> gets = invocation.getArgument(1);
+            @SuppressWarnings("unchecked")
+            RowMapper<List<W3cTraceLinkIndexDao.W3cNativeTraceLink>> mapper = invocation.getArgument(2);
+            List<List<W3cTraceLinkIndexDao.W3cNativeTraceLink>> rows = new ArrayList<>();
+            for (int i = 0; i < gets.size(); i++) {
+                Result result = Arrays.equals(gets.get(i).getRow(), rowKey)
+                        ? linkedResult
+                        : Result.create(List.of());
+                rows.add(mapper.mapRow(result, i));
+            }
+            return rows;
+        }).when(hbaseOperations).get(eq(tableName), anyList(), any(RowMapper.class));
+
+        W3cTraceLinkIndexDao dao = new W3cTraceLinkIndexDao(hbaseOperations, tableNameProvider);
+        Map<Long, List<W3cTraceLinkIndexDao.W3cNativeTraceLink>> links =
+                dao.select(traceId, List.of(PARENT_SPAN_ID, PARENT_SPAN_ID + 1));
+
+        assertEquals(1, links.size());
+        assertEquals(1, links.get(PARENT_SPAN_ID).size());
+        assertEquals(ServerTraceId.of(NATIVE_TRANSACTION_ID), links.get(PARENT_SPAN_ID).get(0).transactionId());
+        assertEquals(NATIVE_SPAN_ID, links.get(PARENT_SPAN_ID).get(0).spanId());
+        verify(hbaseOperations).get(eq(tableName), anyList(), any(RowMapper.class));
+    }
+
 }
