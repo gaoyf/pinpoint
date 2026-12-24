@@ -17,6 +17,7 @@
 package com.navercorp.pinpoint.web.trace.service;
 
 import com.navercorp.pinpoint.common.hbase.bo.ColumnGetCount;
+import com.navercorp.pinpoint.common.server.bo.ApiMetaDataBo;
 import com.navercorp.pinpoint.common.server.bo.SpanBo;
 import com.navercorp.pinpoint.common.server.bo.SpanOwner;
 import com.navercorp.pinpoint.common.server.bo.TraceSourceType;
@@ -46,6 +47,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,7 +86,7 @@ class W3cMixedTraceSpanServiceTest {
         when(apiMetaDataDao.getApiMetaData(ArgumentMatchers.<List<ApiMetaDataDao.ApiMetaDataKey>>any()))
                 .thenAnswer(invocation -> {
                     List<ApiMetaDataDao.ApiMetaDataKey> keys = invocation.getArgument(0);
-                    return keys.stream().map(key -> List.<com.navercorp.pinpoint.common.server.bo.ApiMetaDataBo>of()).toList();
+                    return keys.stream().map(key -> List.<ApiMetaDataBo>of()).collect(Collectors.toList());
                 });
 
         spanService = new SpanServiceImpl(
