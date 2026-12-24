@@ -238,7 +238,7 @@ public class SpanServiceImpl implements SpanService {
                     continue;
                 }
                 final boolean grafted = graftLinkedTree(mainSpanTree, includeAllLinkedSpans,
-                        parentSpanId, link.transactionId(), columnGetCount);
+                        parentSpanId, link.transactionId(), columnGetCount, link.spanId());
                 if (!grafted && matchType == TraceState.State.COMPLETE) {
                     matchType = TraceState.State.PROGRESS;
                 }
@@ -302,6 +302,12 @@ public class SpanServiceImpl implements SpanService {
     private boolean graftLinkedTree(SpanCallTree mainSpanTree, Predicate<SpanBo> filter,
                                     long graftSpanId, ServerTraceId linkServerTraceId,
                                     ColumnGetCount columnGetCount) {
+        return graftLinkedTree(mainSpanTree, filter, graftSpanId, linkServerTraceId, columnGetCount, -1L);
+    }
+
+    private boolean graftLinkedTree(SpanCallTree mainSpanTree, Predicate<SpanBo> filter,
+                                    long graftSpanId, ServerTraceId linkServerTraceId,
+                                    ColumnGetCount columnGetCount, long expectedLinkedSpanId) {
         // Main tree is the OTel Link target (upstream); upstream has no Link annotation pointing back,
         // so we locate the graft point by matching the upstream span's spanId directly.
         final CallTreeNode targetNode = findSpanNode(mainSpanTree.getRoot(), graftSpanId);
@@ -314,6 +320,12 @@ public class SpanServiceImpl implements SpanService {
         final List<SpanBo> linkedSpans = linkedFetch.data();
         if (CollectionUtils.isEmpty(linkedSpans)) {
             logger.warn("Linked spans not found. linkServerTraceId:{}", linkServerTraceId);
+            return false;
+        }
+        if (expectedLinkedSpanId != -1L
+                && linkedSpans.stream().noneMatch(span -> span.getSpanId() == expectedLinkedSpanId)) {
+            logger.warn("Indexed native span not found in transaction. transactionId:{} spanId:{}",
+                    linkServerTraceId, expectedLinkedSpanId);
             return false;
         }
         populateAgentName(linkedSpans);
