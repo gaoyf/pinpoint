@@ -18,6 +18,7 @@ package com.navercorp.pinpoint.web.trace.service;
 
 import com.navercorp.pinpoint.common.hbase.bo.ColumnGetCount;
 import com.navercorp.pinpoint.common.server.bo.ApiMetaDataBo;
+import com.navercorp.pinpoint.common.server.bo.AnnotationBo;
 import com.navercorp.pinpoint.common.server.bo.SpanBo;
 import com.navercorp.pinpoint.common.server.bo.SpanEventBo;
 import com.navercorp.pinpoint.common.server.bo.SpanOwner;
@@ -25,6 +26,7 @@ import com.navercorp.pinpoint.common.server.bo.TraceSourceType;
 import com.navercorp.pinpoint.common.server.trace.OtelServerTraceId;
 import com.navercorp.pinpoint.common.server.trace.PinpointServerTraceId;
 import com.navercorp.pinpoint.common.server.trace.ServerTraceId;
+import com.navercorp.pinpoint.common.trace.AnnotationKey;
 import com.navercorp.pinpoint.common.trace.ServiceType;
 import com.navercorp.pinpoint.io.SpanVersion;
 import com.navercorp.pinpoint.loader.service.ServiceTypeRegistryService;
@@ -176,6 +178,46 @@ class W3cMixedTraceSpanServiceTest {
         SpanResult result = spanService.selectSpan(w3cTraceId, INCLUDE_ALL);
 
         assertCallTree(result, w3cRoot, w3cChild, nativeChild);
+    }
+
+    @Test
+    void linksNativeServerUnderOtelClientSpanEvent() {
+        OtelServerTraceId w3cTraceId = OtelServerTraceId.of("66666666666666666666666666666666");
+        PinpointServerTraceId nativeTraceId = new PinpointServerTraceId("native-e", 1000L, 1L);
+        long w3cRootSpanId = 0x61L;
+        long w3cClientSpanId = 0x62L;
+        long nativeServerSpanId = 0x63L;
+
+        SpanBo w3cRoot = span(TraceSourceType.OPENTELEMETRY, w3cTraceId, "otel-a",
+                w3cRootSpanId, -1L, 1000L);
+        SpanEventBo clientEvent = new SpanEventBo();
+        clientEvent.setSequence((short) 0);
+        clientEvent.setDepth(1);
+        clientEvent.setServiceType(ServiceType.OPENTELEMETRY_HTTP_CLIENT.getCode());
+        clientEvent.setTraceTime((int) SpanVersion.TRACE_V1, 10, 20);
+        clientEvent.addAnnotation(AnnotationBo.of(AnnotationKey.OPENTELEMETRY_SPAN_ID.getCode(), w3cClientSpanId));
+        clientEvent.addAnnotation(AnnotationBo.of(AnnotationKey.OPENTELEMETRY_PARENT_SPAN_ID.getCode(), w3cRootSpanId));
+        w3cRoot.addSpanEvent(clientEvent);
+
+        SpanBo nativeServer = span(TraceSourceType.PINPOINT, nativeTraceId, "native-e",
+                nativeServerSpanId, -1L, 1100L);
+
+        stubTrace(w3cTraceId, w3cRoot);
+        stubTrace(nativeTraceId, nativeServer);
+        when(linkIndexDao.select(any(byte[].class), anyCollection())).thenReturn(Map.of(
+                w3cClientSpanId,
+                List.of(new W3cNativeTraceLink(w3cClientSpanId, nativeTraceId, nativeServerSpanId))));
+
+        SpanResult result = spanService.selectSpan(w3cTraceId, INCLUDE_ALL);
+
+        assertEquals(TraceState.State.COMPLETE, result.traceState());
+        List<Align> aligns = result.callTree().values();
+        assertEquals(3, aligns.size());
+        assertEquals(w3cRootSpanId, aligns.get(0).getSpanId());
+        assertEquals(false, aligns.get(1).isSpan());
+        assertEquals(w3cClientSpanId, aligns.get(1).getOpenTelemetrySpanId());
+        assertEquals(nativeServerSpanId, aligns.get(2).getSpanId());
+        assertEquals(2, aligns.get(2).getDepth());
     }
 
     @Test
