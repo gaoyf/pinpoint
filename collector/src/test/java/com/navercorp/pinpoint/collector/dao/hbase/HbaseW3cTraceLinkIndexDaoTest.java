@@ -16,7 +16,7 @@
 
 package com.navercorp.pinpoint.collector.dao.hbase;
 
-import com.navercorp.pinpoint.common.hbase.HbaseOperations;
+import com.navercorp.pinpoint.common.hbase.async.HbasePutWriter;
 import com.navercorp.pinpoint.common.hbase.HbaseTables;
 import com.navercorp.pinpoint.common.hbase.TableNameProvider;
 import com.navercorp.pinpoint.common.server.bo.AttributeBo;
@@ -33,6 +33,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.nio.ByteBuffer;
 import java.util.HexFormat;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,20 +50,22 @@ class HbaseW3cTraceLinkIndexDaoTest {
 
     @Test
     void insertWritesW3cParentKeyAndNativeSpanIdentity() {
-        HbaseOperations hbaseOperations = mock(HbaseOperations.class);
+        HbasePutWriter putWriter = mock(HbasePutWriter.class);
         TableNameProvider tableNameProvider = mock(TableNameProvider.class);
         TableName tableName = TableName.valueOf("W3CTraceLinkIndex");
         when(tableNameProvider.getTableName(HbaseTables.W3C_TRACE_LINK_INDEX.getTable())).thenReturn(tableName);
 
-        HbaseW3cTraceLinkIndexDao dao = new HbaseW3cTraceLinkIndexDao(hbaseOperations, tableNameProvider);
+        HbaseW3cTraceLinkIndexDao dao = new HbaseW3cTraceLinkIndexDao(putWriter, tableNameProvider);
         SpanBo span = nativeSpan();
         span.addAttribute(new AttributeBo(HbaseW3cTraceLinkIndexDao.W3C_TRACE_ID_ATTRIBUTE, AttributeValue.of(TRACE_ID)));
         span.addAttribute(new AttributeBo(HbaseW3cTraceLinkIndexDao.W3C_PARENT_SPAN_ID_ATTRIBUTE, AttributeValue.of(PARENT_SPAN_ID)));
 
+        when(putWriter.put(eq(tableName), org.mockito.ArgumentMatchers.any(Put.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
         dao.insert(span);
 
         ArgumentCaptor<Put> putCaptor = ArgumentCaptor.forClass(Put.class);
-        verify(hbaseOperations).put(eq(tableName), putCaptor.capture());
+        verify(putWriter).put(eq(tableName), putCaptor.capture());
 
         Put put = putCaptor.getValue();
         assertArrayEquals(HexFormat.of().parseHex(TRACE_ID + PARENT_SPAN_ID), put.getRow());
@@ -79,27 +82,27 @@ class HbaseW3cTraceLinkIndexDaoTest {
 
     @Test
     void ignoreSpanWithoutW3cAttributes() {
-        HbaseOperations hbaseOperations = mock(HbaseOperations.class);
+        HbasePutWriter putWriter = mock(HbasePutWriter.class);
         TableNameProvider tableNameProvider = mock(TableNameProvider.class);
-        HbaseW3cTraceLinkIndexDao dao = new HbaseW3cTraceLinkIndexDao(hbaseOperations, tableNameProvider);
+        HbaseW3cTraceLinkIndexDao dao = new HbaseW3cTraceLinkIndexDao(putWriter, tableNameProvider);
 
         dao.insert(nativeSpan());
 
-        verify(hbaseOperations, never()).put(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(Put.class));
+        verify(putWriter, never()).put(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(Put.class));
     }
 
     @Test
     void ignoreInvalidW3cIdentifiers() {
-        HbaseOperations hbaseOperations = mock(HbaseOperations.class);
+        HbasePutWriter putWriter = mock(HbasePutWriter.class);
         TableNameProvider tableNameProvider = mock(TableNameProvider.class);
-        HbaseW3cTraceLinkIndexDao dao = new HbaseW3cTraceLinkIndexDao(hbaseOperations, tableNameProvider);
+        HbaseW3cTraceLinkIndexDao dao = new HbaseW3cTraceLinkIndexDao(putWriter, tableNameProvider);
         SpanBo span = nativeSpan();
         span.addAttribute(new AttributeBo(HbaseW3cTraceLinkIndexDao.W3C_TRACE_ID_ATTRIBUTE, AttributeValue.of("not-a-trace-id")));
         span.addAttribute(new AttributeBo(HbaseW3cTraceLinkIndexDao.W3C_PARENT_SPAN_ID_ATTRIBUTE, AttributeValue.of(PARENT_SPAN_ID)));
 
         dao.insert(span);
 
-        verify(hbaseOperations, never()).put(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(Put.class));
+        verify(putWriter, never()).put(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(Put.class));
     }
 
     private static SpanBo nativeSpan() {
