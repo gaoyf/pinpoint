@@ -28,6 +28,7 @@ import com.navercorp.pinpoint.common.server.bo.SpanBo;
 import com.navercorp.pinpoint.common.server.bo.SqlMetaDataBo;
 import com.navercorp.pinpoint.common.server.bo.SqlUidMetaDataBo;
 import com.navercorp.pinpoint.common.server.bo.StringMetaDataBo;
+import com.navercorp.pinpoint.common.server.trace.OtelServerTraceId;
 import com.navercorp.pinpoint.common.server.trace.ServerTraceId;
 import com.navercorp.pinpoint.common.server.uid.ServiceUid;
 import com.navercorp.pinpoint.common.server.util.AnnotationUtils;
@@ -48,6 +49,8 @@ import com.navercorp.pinpoint.web.dao.StringMetaDataDao;
 import com.navercorp.pinpoint.web.service.AgentInfoService;
 import com.navercorp.pinpoint.web.service.FetchResult;
 import com.navercorp.pinpoint.web.trace.dao.TraceDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao.W3cNativeTraceLink;
 import com.navercorp.pinpoint.web.trace.security.MetaDataFilter;
 import com.navercorp.pinpoint.web.trace.security.MetaDataFilter.MetaData;
 import com.navercorp.pinpoint.web.trace.span.Align;
@@ -69,12 +72,14 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -91,6 +96,8 @@ public class SpanServiceImpl implements SpanService {
     private final Logger logger = LogManager.getLogger(this.getClass());
 
     private final TraceDao traceDao;
+
+    private final Optional<W3cTraceLinkIndexDao> w3cTraceLinkIndexDao;
 
     private final SqlMetaDataDao sqlMetaDataDao;
 
@@ -112,6 +119,7 @@ public class SpanServiceImpl implements SpanService {
     private final AnnotationCallbackExecutor annotationCallback;
 
     public SpanServiceImpl(TraceDao traceDao,
+                           Optional<W3cTraceLinkIndexDao> w3cTraceLinkIndexDao,
                            SqlMetaDataDao sqlMetaDataDao,
                            SqlUidMetaDataDao sqlUidMetaDataDao,
                            Optional<MetaDataFilter> metaDataFilter,
@@ -120,6 +128,7 @@ public class SpanServiceImpl implements SpanService {
                            ServiceTypeRegistryService serviceTypeRegistryService,
                            AgentInfoService agentInfoService) {
         this.traceDao = Objects.requireNonNull(traceDao, "traceDao");
+        this.w3cTraceLinkIndexDao = Objects.requireNonNull(w3cTraceLinkIndexDao, "w3cTraceLinkIndexDao");
         this.sqlMetaDataDao = Objects.requireNonNull(sqlMetaDataDao, "sqlMetaDataDao");
         this.sqlUidMetaDataDao = Objects.requireNonNull(sqlUidMetaDataDao, "sqlUidMetaDataDao");
         this.metaDataFilter = Objects.requireNonNull(metaDataFilter, "metaDataFilter").orElse(null);
@@ -163,6 +172,10 @@ public class SpanServiceImpl implements SpanService {
 
         final boolean isReachedLimit = columnGetCount.isReachedLimit(fetchResult.fetchCount());
 
+        if (transactionId instanceof OtelServerTraceId otelTraceId && w3cTraceLinkIndexDao.isPresent()) {
+            return selectOtelSpanWithNativeLinks(otelTraceId, spans, filter, isReachedLimit, columnGetCount);
+        }
+
         final SpanResult result = order(spans, filter, isReachedLimit);
         final CallTreeIterator callTreeIterator = result.callTree();
         final List<Align> values = callTreeIterator.values();
@@ -171,6 +184,58 @@ public class SpanServiceImpl implements SpanService {
 
         // TODO need to at least show the row data when root span is not found.
         return result;
+    }
+
+    private SpanResult selectOtelSpanWithNativeLinks(OtelServerTraceId transactionId,
+                                                       List<SpanBo> spans,
+                                                       Predicate<SpanBo> filter,
+                                                       boolean isReachedLimit,
+                                                       ColumnGetCount columnGetCount) {
+        final SpanAligner mainAligner = new SpanAligner(spans, filter, serviceTypeRegistryService);
+        final CallTree mainTree = mainAligner.align();
+
+        TraceState.State matchType = mainAligner.getMatchType();
+        if (matchType == TraceState.State.PROGRESS && isReachedLimit) {
+            matchType = TraceState.State.OVERFLOW;
+        }
+
+        if (mainTree instanceof SpanCallTree mainSpanTree) {
+            final Set<Long> checkedSpanIds = new HashSet<>();
+            final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
+            final W3cTraceLinkIndexDao indexDao = w3cTraceLinkIndexDao.orElseThrow();
+
+            for (SpanBo span : spans) {
+                final long parentSpanId = span.getSpanId();
+                if (!checkedSpanIds.add(parentSpanId)) {
+                    continue;
+                }
+
+                final List<W3cNativeTraceLink> links;
+                try {
+                    links = indexDao.select(transactionId.getId(), parentSpanId);
+                } catch (RuntimeException e) {
+                    logger.warn("Failed to read W3C native trace links. traceId:{} parentSpanId:{}",
+                            transactionId, parentSpanId, e);
+                    continue;
+                }
+
+                for (W3cNativeTraceLink link : links) {
+                    if (transactionId.equals(link.transactionId())) {
+                        continue;
+                    }
+                    final boolean grafted = graftLinkedTree(mainSpanTree, includeAllLinkedSpans,
+                            parentSpanId, link.transactionId(), columnGetCount);
+                    if (!grafted && matchType == TraceState.State.COMPLETE) {
+                        matchType = TraceState.State.PROGRESS;
+                    }
+                }
+            }
+        }
+
+        final CallTreeIterator callTreeIterator = mainTree.iterator();
+        final List<Align> values = callTreeIterator.values();
+        annotationCallback.replacement(values, prefetchMetaData(values));
+        return new SpanResult(matchType, callTreeIterator);
     }
 
     @Override
