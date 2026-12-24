@@ -71,16 +71,33 @@ public class RequestTraceReader<T> {
         }
 
         if (state == TraceHeaderState.CONTINUE) {
+            final Trace trace;
             if (!nameSpaceChecker.checkNamespace(request)) {
-                return newTrace(request);
+                trace = newTrace(request);
+            } else {
+                trace = continueTrace(request, traceHeader);
             }
-
-            return continueTrace(request, traceHeader);
+            recordW3CTraceParent(request, trace);
+            return trace;
         }
         if (state == TraceHeaderState.NEW_TRACE) {
-            return newTrace(request);
+            final Trace trace = newTrace(request);
+            recordW3CTraceParent(request, trace);
+            return trace;
         }
         throw new UnsupportedOperationException("Unsupported state=" + state);
+    }
+
+    private void recordW3CTraceParent(T request, Trace trace) {
+        if (!trace.canSampled()) {
+            return;
+        }
+        final W3CTraceParent traceParent = W3CTraceParent.parse(requestAdaptor.getHeader(request, "traceparent"));
+        if (traceParent == null) {
+            return;
+        }
+        trace.getSpanRecorder().recordAttribute("pinpoint.w3c.trace_id", traceParent.getTraceId());
+        trace.getSpanRecorder().recordAttribute("pinpoint.w3c.parent_span_id", traceParent.getParentSpanId());
     }
 
     private Trace newTrace(T request) {
