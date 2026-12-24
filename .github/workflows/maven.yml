@@ -5,9 +5,9 @@ name: Maven
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, feature/w3c-native-trace-link-4.0.1 ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 4.0.1-base ]
 
 jobs:
 
