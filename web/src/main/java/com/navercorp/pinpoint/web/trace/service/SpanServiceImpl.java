@@ -302,12 +302,12 @@ public class SpanServiceImpl implements SpanService {
     private boolean graftLinkedTree(SpanCallTree mainSpanTree, Predicate<SpanBo> filter,
                                     long graftSpanId, ServerTraceId linkServerTraceId,
                                     ColumnGetCount columnGetCount) {
-        return graftLinkedTree(mainSpanTree, filter, graftSpanId, linkServerTraceId, columnGetCount, -1L);
+        return graftLinkedTree(mainSpanTree, filter, graftSpanId, linkServerTraceId, columnGetCount, null);
     }
 
     private boolean graftLinkedTree(SpanCallTree mainSpanTree, Predicate<SpanBo> filter,
                                     long graftSpanId, ServerTraceId linkServerTraceId,
-                                    ColumnGetCount columnGetCount, long expectedLinkedSpanId) {
+                                    ColumnGetCount columnGetCount, Long expectedLinkedSpanId) {
         // Main tree is the OTel Link target (upstream); upstream has no Link annotation pointing back,
         // so we locate the graft point by matching the upstream span's spanId directly.
         final CallTreeNode targetNode = findSpanNode(mainSpanTree.getRoot(), graftSpanId);
@@ -322,8 +322,8 @@ public class SpanServiceImpl implements SpanService {
             logger.warn("Linked spans not found. linkServerTraceId:{}", linkServerTraceId);
             return false;
         }
-        if (expectedLinkedSpanId != -1L
-                && linkedSpans.stream().noneMatch(span -> span.getSpanId() == expectedLinkedSpanId)) {
+        if (expectedLinkedSpanId != null
+                && linkedSpans.stream().noneMatch(span -> span.getSpanId() == expectedLinkedSpanId.longValue())) {
             logger.warn("Indexed native span not found in transaction. transactionId:{} spanId:{}",
                     linkServerTraceId, expectedLinkedSpanId);
             return false;
