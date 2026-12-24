@@ -113,6 +113,7 @@ class W3cTraceLinkIndexDaoTest {
 
         doAnswer(invocation -> {
             List<Get> gets = invocation.getArgument(1);
+            assertEquals(2, gets.size(), "duplicate parent span IDs should be removed before multi-get");
             @SuppressWarnings("unchecked")
             RowMapper<List<W3cTraceLinkIndexDao.W3cNativeTraceLink>> mapper = invocation.getArgument(2);
             List<List<W3cTraceLinkIndexDao.W3cNativeTraceLink>> rows = new ArrayList<>();
@@ -127,7 +128,7 @@ class W3cTraceLinkIndexDaoTest {
 
         W3cTraceLinkIndexDao dao = new W3cTraceLinkIndexDao(hbaseOperations, tableNameProvider);
         Map<Long, List<W3cTraceLinkIndexDao.W3cNativeTraceLink>> links =
-                dao.select(traceId, List.of(PARENT_SPAN_ID, PARENT_SPAN_ID + 1));
+                dao.select(traceId, List.of(PARENT_SPAN_ID, PARENT_SPAN_ID + 1, PARENT_SPAN_ID));
 
         assertEquals(1, links.size());
         assertEquals(1, links.get(PARENT_SPAN_ID).size());
