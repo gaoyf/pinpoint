@@ -51,6 +51,7 @@ import java.util.stream.Collectors;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -210,7 +211,7 @@ class W3cMixedTraceSpanServiceTest {
         span.setTransactionId(transactionId);
         span.setSpanId(spanId);
         span.setParentSpanId(parentSpanId);
-        span.setTraceTime(SpanVersion.TRACE_V1, startTime, 100L);
+        span.setTraceTime(SpanVersion.TRACE_V1, startTime, 100);
         return span;
     }
 
