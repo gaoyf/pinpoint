@@ -1,4 +1,4 @@
-# This workflow validates the W3C/native trace-link changes with focused Maven tests.
+# This workflow validates W3C/native and native/OTel trace-link changes with focused Maven tests.
 
 name: Maven
 
