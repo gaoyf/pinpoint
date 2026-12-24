@@ -278,6 +278,14 @@ public class SpanServiceImpl implements SpanService {
             matchType = TraceState.State.OVERFLOW;
         }
 
+        // Resolve W3C -> native links first. The explicit link may target a native span
+        // that only becomes visible after this graft (W3C -> Agent -> W3C).
+        if (transactionId instanceof OtelServerTraceId otelTraceId
+                && w3cTraceLinkIndexDao.isPresent()
+                && mainTree instanceof SpanCallTree mainSpanTree) {
+            matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, filter, columnGetCount, matchType);
+        }
+
         // Skip graft when link target equals main transaction; grafting would duplicate the tree under itself.
         if (transactionId.equals(linkServerTraceId)) {
             logger.warn("Skip OTel link graft: link target equals main transaction. transactionId={}", transactionId);
@@ -287,12 +295,6 @@ public class SpanServiceImpl implements SpanService {
                 // Surface a partial result so the caller can signal the link could not be fully resolved.
                 matchType = TraceState.State.PROGRESS;
             }
-        }
-
-        if (transactionId instanceof OtelServerTraceId otelTraceId
-                && w3cTraceLinkIndexDao.isPresent()
-                && mainTree instanceof SpanCallTree mainSpanTree) {
-            matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, filter, columnGetCount, matchType);
         }
 
         final CallTreeIterator callTreeIterator = mainTree.iterator();
@@ -333,10 +335,25 @@ public class SpanServiceImpl implements SpanService {
         }
         populateAgentName(linkedSpans);
 
-        final CallTree linkedTree = new SpanAligner(linkedSpans, filter, serviceTypeRegistryService).align();
+        // A linked OTel transaction must retain all of its spans even when the original
+        // request filter is scoped to a native agent. Otherwise the middle W3C segment
+        // can disappear from an Agent -> W3C -> Agent call tree.
+        final Predicate<SpanBo> linkedFilter = linkServerTraceId instanceof OtelServerTraceId
+                ? span -> true
+                : filter;
+        final CallTree linkedTree = new SpanAligner(linkedSpans, linkedFilter, serviceTypeRegistryService).align();
         if (linkedTree.isEmpty()) {
             logger.warn("Linked tree empty after alignment. linkServerTraceId:{}", linkServerTraceId);
             return false;
+        }
+
+        // Continue resolving W3C -> native associations inside an explicitly linked OTel
+        // transaction. This makes the graft operation composable across mixed trace segments.
+        if (linkServerTraceId instanceof OtelServerTraceId otelTraceId
+                && linkedTree instanceof SpanCallTree linkedSpanTree
+                && w3cTraceLinkIndexDao.isPresent()) {
+            graftW3cNativeLinks(linkedSpanTree, otelTraceId, linkedSpans,
+                    linkedFilter, columnGetCount, TraceState.State.COMPLETE);
         }
 
         mainSpanTree.setCursor(targetNode);
