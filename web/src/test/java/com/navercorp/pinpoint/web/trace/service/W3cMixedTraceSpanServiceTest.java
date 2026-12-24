@@ -230,7 +230,7 @@ class W3cMixedTraceSpanServiceTest {
 
         long upstreamW3cSpanId = 0x11L;
         long nativeAgentSpanId = 0x22L;
-        long nativeParentSpanId = 0x21L;
+        long nativeParentSpanId = nativeAgentSpanId;
         long nativeClientSpanId = 0x24L;
         long downstreamW3cSpanId = 0x33L;
 
