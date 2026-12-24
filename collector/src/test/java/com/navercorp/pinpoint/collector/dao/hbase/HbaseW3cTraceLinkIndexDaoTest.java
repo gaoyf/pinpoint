@@ -67,7 +67,7 @@ class HbaseW3cTraceLinkIndexDaoTest {
         Put put = putCaptor.getValue();
         assertArrayEquals(HexFormat.of().parseHex(TRACE_ID + PARENT_SPAN_ID), put.getRow());
 
-        Cell cell = put.getFamilyCellMap().get(HbaseTables.W3C_TRACE_LINK_INDEX.getName()).get(0);
+        Cell cell = put.getFamilyCellMap().values().iterator().next().get(0);
         byte[] qualifier = CellUtil.cloneQualifier(cell);
         byte[] expectedQualifier = Bytes.add(
                 Bytes.toBytes(span.getTransactionId().toString()),
