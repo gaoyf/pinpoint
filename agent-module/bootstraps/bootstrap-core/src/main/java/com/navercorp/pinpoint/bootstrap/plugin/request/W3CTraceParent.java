@@ -82,7 +82,7 @@ final class W3CTraceParent {
             char c = value.charAt(i);
             if (!((c >= '0' && c <= '9')
                     || (c >= 'a' && c <= 'f')
-                    || (c >= 'A' && c <= 'F'))) {
+                    )) {
                 return false;
             }
         }
