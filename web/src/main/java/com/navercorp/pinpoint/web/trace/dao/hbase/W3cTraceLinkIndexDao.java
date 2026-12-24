@@ -84,7 +84,7 @@ public class W3cTraceLinkIndexDao {
         return linksByParentSpanId;
     }
 
-    private static List<W3cNativeTraceLink> decode(Result result) {
+    static List<W3cNativeTraceLink> decode(Result result) {
         if (result == null || result.isEmpty()) {
             return List.of();
         }
