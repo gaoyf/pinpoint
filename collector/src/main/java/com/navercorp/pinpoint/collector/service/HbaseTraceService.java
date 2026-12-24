@@ -99,14 +99,17 @@ public class HbaseTraceService implements TraceService {
                     // Start the auxiliary index write only after the native Span write has succeeded.
                     // Publish the store event after the index future completes so a newly visible trace
                     // is immediately linkable from the Web UI.
-                    w3cTraceLinkIndexDao.get().insert(spanBo).whenCompleteAsync((indexUnused, indexThrowable) -> {
-                        if (indexThrowable != null) {
-                            // The auxiliary index must never turn a successful trace write into a failed one.
-                            logger.warn("Failed to insert W3C trace link index for {}", spanBo.getTransactionId(), indexThrowable);
-                        }
-                        publisher.publishEvent(event, true);
-                    }, grpcSpanServerExecutor);
-                    return;
+                    Optional<CompletableFuture<Void>> indexFuture = w3cTraceLinkIndexDao.get().insert(spanBo);
+                    if (indexFuture.isPresent()) {
+                        indexFuture.get().whenCompleteAsync((indexUnused, indexThrowable) -> {
+                            if (indexThrowable != null) {
+                                // The auxiliary index must never turn a successful trace write into a failed one.
+                                logger.warn("Failed to insert W3C trace link index for {}", spanBo.getTransactionId(), indexThrowable);
+                            }
+                            publisher.publishEvent(event, true);
+                        }, grpcSpanServerExecutor);
+                        return;
+                    }
                 } catch (Throwable e) {
                     // A synchronous index submission failure must not affect the primary trace write.
                     logger.warn("Failed to submit W3C trace link index for {}", spanBo.getTransactionId(), e);
