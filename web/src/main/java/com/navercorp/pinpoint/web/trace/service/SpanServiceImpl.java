@@ -63,6 +63,7 @@ import com.navercorp.pinpoint.web.trace.span.CallTreeNode;
 import com.navercorp.pinpoint.web.trace.span.SpanAligner;
 import com.navercorp.pinpoint.web.trace.span.SpanCallTree;
 import com.navercorp.pinpoint.web.trace.span.TraceState;
+import com.navercorp.pinpoint.web.util.OpenTelemetryAnnotationValueUtils;
 import com.navercorp.pinpoint.web.vo.agent.AgentInfo;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -347,12 +348,26 @@ public class SpanServiceImpl implements SpanService {
             Predicate<SpanBo> mainSpanFilter,
             ColumnGetCount columnGetCount,
             TraceState.State matchType) {
-        final List<Long> parentSpanIds = spans.stream()
-                .filter(mainSpanFilter)
-                .map(SpanBo::getSpanId)
-                .distinct()
-                .toList();
-        if (parentSpanIds.isEmpty()) {
+        // A W3C parent span can be either the OTel transaction root (SpanBo) or a
+        // CLIENT/INTERNAL child (SpanEventBo). Collect both identities; otherwise the
+        // common OTel SERVER -> CLIENT -> native SERVER shape cannot be grafted.
+        final List<Long> parentSpanIds = new ArrayList<>();
+        for (SpanBo span : spans) {
+            if (!mainSpanFilter.test(span)) {
+                continue;
+            }
+            parentSpanIds.add(span.getSpanId());
+            if (CollectionUtils.isNotEmpty(span.getSpanEventBoList())) {
+                for (var event : span.getSpanEventBoList()) {
+                    final long otelSpanId = OpenTelemetryAnnotationValueUtils.getSpanId(event.getAnnotationBoList());
+                    if (otelSpanId != -1L) {
+                        parentSpanIds.add(otelSpanId);
+                    }
+                }
+            }
+        }
+        final List<Long> uniqueParentSpanIds = parentSpanIds.stream().distinct().toList();
+        if (uniqueParentSpanIds.isEmpty()) {
             return matchType;
         }
 
@@ -360,14 +375,14 @@ public class SpanServiceImpl implements SpanService {
         try {
             // Use one HBase multi-get for all visible OTel spans instead of one RPC per span.
             linksByParentSpanId = w3cTraceLinkIndexDao.orElseThrow()
-                    .select(transactionId.getId(), parentSpanIds);
+                    .select(transactionId.getId(), uniqueParentSpanIds);
         } catch (RuntimeException e) {
             logger.warn("Failed to read W3C native trace links. traceId:{}", transactionId, e);
             return matchType;
         }
 
         final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
-        for (long parentSpanId : parentSpanIds) {
+        for (long parentSpanId : uniqueParentSpanIds) {
             final List<W3cNativeTraceLink> links = linksByParentSpanId.getOrDefault(parentSpanId, List.of());
             for (W3cNativeTraceLink link : links) {
                 if (transactionId.equals(link.transactionId())) {
