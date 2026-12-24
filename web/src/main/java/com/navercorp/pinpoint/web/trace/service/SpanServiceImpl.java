@@ -252,6 +252,9 @@ public class SpanServiceImpl implements SpanService {
                 if (targetNode == null) {
                     logger.warn("Native client SpanEvent not found for reverse trace link. transactionId:{} spanId:{} parentSpanId:{}",
                             nativeTransactionId, link.nativeClientSpanId(), link.nativeParentSpanId());
+                    if (matchType == TraceState.State.COMPLETE) {
+                        matchType = TraceState.State.PROGRESS;
+                    }
                     continue;
                 }
 
@@ -259,6 +262,9 @@ public class SpanServiceImpl implements SpanService {
                 final List<SpanBo> linkedSpans = linkedFetch.data();
                 if (CollectionUtils.isEmpty(linkedSpans)) {
                     logger.warn("Linked OTel trace not found. traceId:{}", link.otelTransactionId());
+                    if (matchType == TraceState.State.COMPLETE) {
+                        matchType = TraceState.State.PROGRESS;
+                    }
                     continue;
                 }
                 final SpanBo indexedServerSpan = linkedSpans.stream()
@@ -271,12 +277,18 @@ public class SpanServiceImpl implements SpanService {
                         || indexedServerSpan.getServiceType() != com.navercorp.pinpoint.common.trace.ServiceType.OPENTELEMETRY_SERVER.getCode()) {
                     logger.warn("Indexed OTel SERVER span is not a root HTTP SERVER span. traceId:{} spanId:{}",
                             link.otelTransactionId(), link.otelServerSpanId());
+                    if (matchType == TraceState.State.COMPLETE) {
+                        matchType = TraceState.State.PROGRESS;
+                    }
                     continue;
                 }
 
                 populateAgentName(linkedSpans);
                 final CallTree linkedTree = new SpanAligner(linkedSpans, span -> true, serviceTypeRegistryService).align();
                 if (!(linkedTree instanceof SpanCallTree linkedSpanTree) || linkedTree.isEmpty()) {
+                    if (matchType == TraceState.State.COMPLETE) {
+                        matchType = TraceState.State.PROGRESS;
+                    }
                     continue;
                 }
                 if (w3cTraceLinkIndexDao.isPresent()) {
