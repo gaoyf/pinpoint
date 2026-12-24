@@ -200,42 +200,51 @@ public class SpanServiceImpl implements SpanService {
         }
 
         if (mainTree instanceof SpanCallTree mainSpanTree) {
-            final Set<Long> checkedSpanIds = new HashSet<>();
-            final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
-            final W3cTraceLinkIndexDao indexDao = w3cTraceLinkIndexDao.orElseThrow();
-
-            for (SpanBo span : spans) {
-                final long parentSpanId = span.getSpanId();
-                if (!checkedSpanIds.add(parentSpanId)) {
-                    continue;
-                }
-
-                final List<W3cNativeTraceLink> links;
-                try {
-                    links = indexDao.select(transactionId.getId(), parentSpanId);
-                } catch (RuntimeException e) {
-                    logger.warn("Failed to read W3C native trace links. traceId:{} parentSpanId:{}",
-                            transactionId, parentSpanId, e);
-                    continue;
-                }
-
-                for (W3cNativeTraceLink link : links) {
-                    if (transactionId.equals(link.transactionId())) {
-                        continue;
-                    }
-                    final boolean grafted = graftLinkedTree(mainSpanTree, includeAllLinkedSpans,
-                            parentSpanId, link.transactionId(), columnGetCount);
-                    if (!grafted && matchType == TraceState.State.COMPLETE) {
-                        matchType = TraceState.State.PROGRESS;
-                    }
-                }
-            }
+            matchType = graftW3cNativeLinks(mainSpanTree, transactionId, spans, columnGetCount, matchType);
         }
 
         final CallTreeIterator callTreeIterator = mainTree.iterator();
         final List<Align> values = callTreeIterator.values();
         annotationCallback.replacement(values, prefetchMetaData(values));
         return new SpanResult(matchType, callTreeIterator);
+    }
+
+    private TraceState.State graftW3cNativeLinks(SpanCallTree mainSpanTree,
+                                                      OtelServerTraceId transactionId,
+                                                      List<SpanBo> spans,
+                                                      ColumnGetCount columnGetCount,
+                                                      TraceState.State matchType) {
+        final Set<Long> checkedSpanIds = new HashSet<>();
+        final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
+        final W3cTraceLinkIndexDao indexDao = w3cTraceLinkIndexDao.orElseThrow();
+
+        for (SpanBo span : spans) {
+            final long parentSpanId = span.getSpanId();
+            if (!checkedSpanIds.add(parentSpanId)) {
+                continue;
+            }
+
+            final List<W3cNativeTraceLink> links;
+            try {
+                links = indexDao.select(transactionId.getId(), parentSpanId);
+            } catch (RuntimeException e) {
+                logger.warn("Failed to read W3C native trace links. traceId:{} parentSpanId:{}",
+                        transactionId, parentSpanId, e);
+                continue;
+            }
+
+            for (W3cNativeTraceLink link : links) {
+                if (transactionId.equals(link.transactionId())) {
+                    continue;
+                }
+                final boolean grafted = graftLinkedTree(mainSpanTree, includeAllLinkedSpans,
+                        parentSpanId, link.transactionId(), columnGetCount);
+                if (!grafted && matchType == TraceState.State.COMPLETE) {
+                    matchType = TraceState.State.PROGRESS;
+                }
+            }
+        }
+        return matchType;
     }
 
     @Override
@@ -275,6 +284,12 @@ public class SpanServiceImpl implements SpanService {
                 // Surface a partial result so the caller can signal the link could not be fully resolved.
                 matchType = TraceState.State.PROGRESS;
             }
+        }
+
+        if (transactionId instanceof OtelServerTraceId otelTraceId
+                && w3cTraceLinkIndexDao.isPresent()
+                && mainTree instanceof SpanCallTree mainSpanTree) {
+            matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, columnGetCount, matchType);
         }
 
         final CallTreeIterator callTreeIterator = mainTree.iterator();
