@@ -27,6 +27,7 @@ import com.navercorp.pinpoint.common.trace.attribute.AttributeValueString;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.Put;
 import org.apache.hadoop.hbase.util.Bytes;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
 import java.util.HexFormat;
@@ -42,6 +43,7 @@ import java.util.Objects;
  * idempotent while allowing multiple native server spans to share the same W3C parent.
  */
 @Repository
+@ConditionalOnProperty(name = "pinpoint.collector.trace.w3c-link.enabled", havingValue = "true")
 public class HbaseW3cTraceLinkIndexDao {
 
     public static final String W3C_TRACE_ID_ATTRIBUTE = "pinpoint.w3c.trace_id";
