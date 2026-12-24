@@ -19,6 +19,7 @@ package com.navercorp.pinpoint.web.trace.service;
 import com.navercorp.pinpoint.common.hbase.bo.ColumnGetCount;
 import com.navercorp.pinpoint.common.server.bo.ApiMetaDataBo;
 import com.navercorp.pinpoint.common.server.bo.SpanBo;
+import com.navercorp.pinpoint.common.server.bo.SpanEventBo;
 import com.navercorp.pinpoint.common.server.bo.SpanOwner;
 import com.navercorp.pinpoint.common.server.bo.TraceSourceType;
 import com.navercorp.pinpoint.common.server.trace.OtelServerTraceId;
@@ -35,6 +36,8 @@ import com.navercorp.pinpoint.web.service.AgentInfoService;
 import com.navercorp.pinpoint.web.service.FetchResult;
 import com.navercorp.pinpoint.web.trace.dao.TraceDao;
 import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.NativeOtelTraceLinkIndexDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.NativeOtelTraceLinkIndexDao.NativeOtelTraceLink;
 import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao.W3cNativeTraceLink;
 import com.navercorp.pinpoint.web.trace.span.Align;
 import com.navercorp.pinpoint.web.trace.span.TraceState;
@@ -66,6 +69,7 @@ class W3cMixedTraceSpanServiceTest {
 
     private TraceDao traceDao;
     private W3cTraceLinkIndexDao linkIndexDao;
+    private NativeOtelTraceLinkIndexDao nativeOtelLinkIndexDao;
     private ApiMetaDataDao apiMetaDataDao;
     private AgentInfoService agentInfoService;
     private SpanServiceImpl spanService;
@@ -74,6 +78,7 @@ class W3cMixedTraceSpanServiceTest {
     void setUp() {
         traceDao = mock(TraceDao.class);
         linkIndexDao = mock(W3cTraceLinkIndexDao.class);
+        nativeOtelLinkIndexDao = mock(NativeOtelTraceLinkIndexDao.class);
         apiMetaDataDao = mock(ApiMetaDataDao.class);
         SqlMetaDataDao sqlMetaDataDao = mock(SqlMetaDataDao.class);
         SqlUidMetaDataDao sqlUidMetaDataDao = mock(SqlUidMetaDataDao.class);
@@ -93,7 +98,7 @@ class W3cMixedTraceSpanServiceTest {
         spanService = new SpanServiceImpl(
                 traceDao,
                 Optional.of(linkIndexDao),
-                Optional.empty(),
+                Optional.of(nativeOtelLinkIndexDao),
                 sqlMetaDataDao,
                 sqlUidMetaDataDao,
                 Optional.empty(),
@@ -103,6 +108,47 @@ class W3cMixedTraceSpanServiceTest {
                 agentInfoService);
     }
 
+
+    @Test
+    void displaysNativeCallerAndOtelServerAsOneNestedCallTree() {
+        PinpointServerTraceId nativeTraceId = new PinpointServerTraceId("native-a", 1000L, 1L);
+        OtelServerTraceId otelTraceId = OtelServerTraceId.of("44444444444444444444444444444444");
+        long nativeParentSpanId = 0x41L;
+        long nativeClientSpanId = 0x42L;
+        long otelServerSpanId = 0x51L;
+
+        SpanBo nativeRoot = span(TraceSourceType.PINPOINT, nativeTraceId, "native-a",
+                nativeParentSpanId, -1L, 1000L);
+        SpanEventBo clientEvent = new SpanEventBo();
+        clientEvent.setSequence((short) 0);
+        clientEvent.setDepth(1);
+        clientEvent.setServiceType(ServiceType.HTTP_CLIENT.getCode());
+        clientEvent.setNextSpanId(nativeClientSpanId);
+        clientEvent.setTraceTime((int) SpanVersion.TRACE_V1, 10, 20);
+        nativeRoot.addSpanEvent(clientEvent);
+
+        SpanBo otelServer = span(TraceSourceType.OPENTELEMETRY, otelTraceId, "otel-b",
+                otelServerSpanId, -1L, 1100L);
+        otelServer.setServiceType(ServiceType.OPENTELEMETRY_SERVER.getCode());
+
+        stubTrace(nativeTraceId, nativeRoot);
+        stubTrace(otelTraceId, otelServer);
+        when(nativeOtelLinkIndexDao.select(eq(nativeTraceId), anyCollection())).thenReturn(Map.of(
+                nativeClientSpanId,
+                List.of(new NativeOtelTraceLink(nativeClientSpanId, nativeParentSpanId,
+                        nativeTraceId, otelTraceId, otelServerSpanId))));
+
+        SpanResult result = spanService.selectSpan(nativeTraceId, INCLUDE_ALL);
+
+        assertEquals(TraceState.State.COMPLETE, result.traceState());
+        List<Align> aligns = result.callTree().values();
+        assertEquals(3, aligns.size());
+        assertEquals(nativeParentSpanId, aligns.get(0).getSpanId());
+        assertEquals(false, aligns.get(1).isSpan());
+        assertEquals(nativeClientSpanId, aligns.get(1).getSpanEventBo().getNextSpanId());
+        assertEquals(otelServerSpanId, aligns.get(2).getSpanId());
+        assertEquals(2, aligns.get(2).getDepth());
+    }
 
     @Test
     void selectSpanDisplaysW3cParentChildAndNativeAgentInOneTree() {
