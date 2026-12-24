@@ -29,6 +29,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -51,23 +54,45 @@ public class W3cTraceLinkIndexDao {
         this.tableNameProvider = Objects.requireNonNull(tableNameProvider, "tableNameProvider");
     }
 
-    public List<W3cNativeTraceLink> select(byte[] traceId, long parentSpanId) {
-        if (traceId == null || traceId.length != 16) {
-            return List.of();
+    public Map<Long, List<W3cNativeTraceLink>> select(byte[] traceId, Collection<Long> parentSpanIds) {
+        if (traceId == null || traceId.length != 16 || parentSpanIds == null || parentSpanIds.isEmpty()) {
+            return Map.of();
         }
-        final byte[] rowKey = Bytes.add(traceId, Bytes.toBytes(parentSpanId));
-        final Get get = new Get(rowKey);
-        get.addFamily(HbaseTables.W3C_TRACE_LINK_INDEX.getName());
+
+        final List<Long> uniqueParentSpanIds = new ArrayList<>(new LinkedHashSet<>(parentSpanIds));
+        final List<Get> gets = new ArrayList<>(uniqueParentSpanIds.size());
+        for (long parentSpanId : uniqueParentSpanIds) {
+            final byte[] rowKey = Bytes.add(traceId, Bytes.toBytes(parentSpanId));
+            gets.add(new Get(rowKey).addFamily(HbaseTables.W3C_TRACE_LINK_INDEX.getName()));
+        }
 
         final TableName tableName = tableNameProvider.getTableName(HbaseTables.W3C_TRACE_LINK_INDEX.getTable());
-        final List<W3cNativeTraceLink> result = hbaseOperations.get(tableName, get, (row, rowNum) -> decode(row));
-        return result == null ? List.of() : result;
+        final List<List<W3cNativeTraceLink>> rows = hbaseOperations.get(
+                tableName, gets, (row, rowNum) -> decode(row));
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
+
+        final Map<Long, List<W3cNativeTraceLink>> linksByParentSpanId = new HashMap<>();
+        for (List<W3cNativeTraceLink> rowLinks : rows) {
+            if (rowLinks == null || rowLinks.isEmpty()) {
+                continue;
+            }
+            final long parentSpanId = rowLinks.get(0).parentSpanId();
+            linksByParentSpanId.put(parentSpanId, rowLinks);
+        }
+        return linksByParentSpanId;
     }
 
     private static List<W3cNativeTraceLink> decode(Result result) {
         if (result == null || result.isEmpty()) {
             return List.of();
         }
+        final byte[] rowKey = result.getRow();
+        if (rowKey == null || rowKey.length != 16 + Long.BYTES) {
+            return List.of();
+        }
+        final long parentSpanId = Bytes.toLong(rowKey, 16);
         final Map<byte[], byte[]> cells = result.getFamilyMap(HbaseTables.W3C_TRACE_LINK_INDEX.getName());
         if (cells == null || cells.isEmpty()) {
             return List.of();
@@ -86,7 +111,7 @@ public class W3cTraceLinkIndexDao {
                     continue;
                 }
                 final long spanId = Bytes.toLong(qualifier, transactionIdLength + 1);
-                links.add(new W3cNativeTraceLink(transactionId, spanId));
+                links.add(new W3cNativeTraceLink(parentSpanId, transactionId, spanId));
             } catch (RuntimeException ignored) {
                 // Ignore malformed index cells; a bad association must not break trace viewing.
             }
@@ -94,7 +119,7 @@ public class W3cTraceLinkIndexDao {
         return links;
     }
 
-    public record W3cNativeTraceLink(ServerTraceId transactionId, long spanId) {
+    public record W3cNativeTraceLink(long parentSpanId, ServerTraceId transactionId, long spanId) {
         public W3cNativeTraceLink {
             Objects.requireNonNull(transactionId, "transactionId");
         }
