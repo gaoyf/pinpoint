@@ -521,6 +521,14 @@ public class SpanServiceImpl implements SpanService {
                 && w3cTraceLinkIndexDao.isPresent()) {
             graftW3cNativeLinks(linkedSpanTree, otelTraceId, linkedSpans,
                     linkedFilter, columnGetCount, TraceState.State.COMPLETE);
+        } else if (linkServerTraceId instanceof PinpointServerTraceId nativeTraceId
+                && linkedTree instanceof SpanCallTree linkedSpanTree
+                && nativeOtelTraceLinkIndexDao.isPresent()) {
+            // Continue resolving Native -> OTel associations inside a Native transaction
+            // reached from an upstream W3C trace. This is required for the complete
+            // W3C -> Native -> OTel call tree, not only for Native-rooted queries.
+            graftNativeOtelLinks(linkedSpanTree, nativeTraceId, linkedSpans,
+                    linkedFilter, columnGetCount, TraceState.State.COMPLETE);
         }
 
         mainSpanTree.setCursor(targetNode);
