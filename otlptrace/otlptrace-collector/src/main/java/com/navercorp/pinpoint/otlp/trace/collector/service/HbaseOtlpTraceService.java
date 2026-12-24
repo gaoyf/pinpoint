@@ -18,6 +18,7 @@ package com.navercorp.pinpoint.otlp.trace.collector.service;
 
 import com.navercorp.pinpoint.collector.applicationmap.service.ApplicationMapService;
 import com.navercorp.pinpoint.collector.dao.TraceDao;
+import com.navercorp.pinpoint.otlp.trace.collector.dao.hbase.NativeOtelTraceLinkIndexDao;
 import com.navercorp.pinpoint.collector.event.SpanStorePublisher;
 import com.navercorp.pinpoint.collector.scatter.service.ScatterService;
 import com.navercorp.pinpoint.collector.service.TraceService;
@@ -34,6 +35,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -44,6 +46,7 @@ public class HbaseOtlpTraceService implements TraceService {
     private final ThrottledLogger throttledLogger = ThrottledLogger.getUncountedIntervalLogger(logger);
 
     private final TraceDao traceDao;
+    private final Optional<NativeOtelTraceLinkIndexDao> nativeOtelTraceLinkIndexDao;
     private final ScatterService scatterService;
     private final ApplicationMapService applicationMapService;
     private final SpanStorePublisher publisher;
@@ -54,12 +57,14 @@ public class HbaseOtlpTraceService implements TraceService {
     private final Counter asyncInsertErrorCounter;
 
     public HbaseOtlpTraceService(TraceDao traceDao,
+                                 Optional<NativeOtelTraceLinkIndexDao> nativeOtelTraceLinkIndexDao,
                                  ScatterService scatterService,
                                  ApplicationMapService applicationMapService,
                                  SpanStorePublisher spanStorePublisher,
                                  @Qualifier("grpcOtlpTraceServerExecutor") Executor grpcOtlpTraceServerExecutor,
                                  MeterRegistry meterRegistry) {
         this.traceDao = Objects.requireNonNull(traceDao, "traceDao");
+        this.nativeOtelTraceLinkIndexDao = Objects.requireNonNull(nativeOtelTraceLinkIndexDao, "nativeOtelTraceLinkIndexDao");
         this.scatterService = Objects.requireNonNull(scatterService, "scatterService");
         this.applicationMapService = Objects.requireNonNull(applicationMapService, "applicationMapService");
         this.publisher = Objects.requireNonNull(spanStorePublisher, "spanStorePublisher");
@@ -91,6 +96,27 @@ public class HbaseOtlpTraceService implements TraceService {
                 throttledLogger.warn("Failed async span insert (HBase). spanId={}", spanBo.getSpanId(), throwable);
             } else if (logger.isTraceEnabled()) {
                 logger.trace("success {}", result);
+            }
+            if (result && nativeOtelTraceLinkIndexDao.isPresent()) {
+                try {
+                    // The reverse index is auxiliary: submit it only after the OTel span write
+                    // succeeds, and publish the store event after the index is visible.
+                    Optional<CompletableFuture<Void>> indexFuture = nativeOtelTraceLinkIndexDao.get().insert(spanBo);
+                    if (indexFuture.isPresent()) {
+                        indexFuture.get().whenCompleteAsync((indexUnused, indexThrowable) -> {
+                            if (indexThrowable != null) {
+                                throttledLogger.warn("Failed to insert native-to-OTel trace link index. spanId={}",
+                                        spanBo.getSpanId(), indexThrowable);
+                            }
+                            publisher.publishEvent(event, true);
+                        }, grpcOtlpTraceServerExecutor);
+                        return;
+                    }
+                } catch (Throwable e) {
+                    // A failed auxiliary index must not turn a successful primary span write into a failure.
+                    throttledLogger.warn("Failed to submit native-to-OTel trace link index. spanId={}",
+                            spanBo.getSpanId(), e);
+                }
             }
             publisher.publishEvent(event, result);
         }, grpcOtlpTraceServerExecutor);
