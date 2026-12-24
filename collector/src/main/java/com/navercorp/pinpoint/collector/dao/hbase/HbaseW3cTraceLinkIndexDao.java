@@ -34,6 +34,7 @@ import org.springframework.stereotype.Repository;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -66,12 +67,12 @@ public class HbaseW3cTraceLinkIndexDao {
      * Insert the association after the native Span has been persisted successfully.
      * Invalid or absent W3C attributes and non-native transactions are ignored.
      */
-    public CompletableFuture<Void> insert(SpanBo span) {
+    public Optional<CompletableFuture<Void>> insert(SpanBo span) {
         Objects.requireNonNull(span, "span");
 
         ServerTraceId transactionId = span.getTransactionId();
         if (!(transactionId instanceof PinpointServerTraceId)) {
-            return CompletableFuture.completedFuture(null);
+            return Optional.empty();
         }
 
         String traceId = findStringAttribute(span.getAttributeBoList(), W3C_TRACE_ID_ATTRIBUTE);
@@ -96,7 +97,7 @@ public class HbaseW3cTraceLinkIndexDao {
         put.addColumn(HbaseTables.W3C_TRACE_LINK_INDEX.getName(), qualifier, EMPTY_VALUE);
 
         TableName tableName = tableNameProvider.getTableName(HbaseTables.W3C_TRACE_LINK_INDEX.getTable());
-        return putWriter.put(tableName, put);
+        return Optional.of(putWriter.put(tableName, put));
     }
 
     private static String findStringAttribute(List<AttributeBo> attributes, String key) {
