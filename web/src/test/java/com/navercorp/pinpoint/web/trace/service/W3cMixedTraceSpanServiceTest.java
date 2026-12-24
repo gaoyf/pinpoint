@@ -225,32 +225,67 @@ class W3cMixedTraceSpanServiceTest {
     @Test
     void displaysW3cAgentW3cAsOneNestedCallTree() {
         OtelServerTraceId upstreamW3cTraceId = OtelServerTraceId.of("11111111111111111111111111111111");
-        OtelServerTraceId downstreamW3cTraceId = OtelServerTraceId.of("33333333333333333333333333333333");
         PinpointServerTraceId nativeAgentTraceId = new PinpointServerTraceId("native-b", 1000L, 1L);
+        OtelServerTraceId downstreamW3cTraceId = OtelServerTraceId.of("33333333333333333333333333333333");
 
-        SpanBo upstreamW3cSpan = span(TraceSourceType.OPENTELEMETRY, upstreamW3cTraceId, "otel-a", 0x11L, -1L, 1000L);
-        SpanBo nativeAgentSpan = span(TraceSourceType.PINPOINT, nativeAgentTraceId, "native-b", 0x22L, -1L, 1100L);
-        SpanBo downstreamW3cSpan = span(TraceSourceType.OPENTELEMETRY, downstreamW3cTraceId, "otel-c", 0x33L, -1L, 1200L);
+        long upstreamW3cSpanId = 0x11L;
+        long nativeAgentSpanId = 0x22L;
+        long nativeParentSpanId = 0x21L;
+        long nativeClientSpanId = 0x24L;
+        long downstreamW3cSpanId = 0x33L;
+
+        SpanBo upstreamW3cSpan = span(TraceSourceType.OPENTELEMETRY, upstreamW3cTraceId,
+                "otel-a", upstreamW3cSpanId, -1L, 1000L);
+
+        SpanBo nativeAgentSpan = span(TraceSourceType.PINPOINT, nativeAgentTraceId,
+                "native-b", nativeAgentSpanId, -1L, 1100L);
+        SpanEventBo nativeClientEvent = new SpanEventBo();
+        nativeClientEvent.setSequence((short) 0);
+        nativeClientEvent.setDepth(1);
+        nativeClientEvent.setServiceType(ServiceType.OPENTELEMETRY_HTTP_CLIENT.getCode());
+        nativeClientEvent.setNextSpanId(nativeClientSpanId);
+        nativeClientEvent.setTraceTime((int) SpanVersion.TRACE_V1, 10, 20);
+        nativeAgentSpan.addSpanEvent(nativeClientEvent);
+
+        SpanBo downstreamW3cSpan = span(TraceSourceType.OPENTELEMETRY, downstreamW3cTraceId,
+                "otel-c", downstreamW3cSpanId, -1L, 1200L);
+        downstreamW3cSpan.setServiceType(ServiceType.OPENTELEMETRY_SERVER.getCode());
 
         stubTrace(upstreamW3cTraceId, upstreamW3cSpan);
         stubTrace(nativeAgentTraceId, nativeAgentSpan);
         stubTrace(downstreamW3cTraceId, downstreamW3cSpan);
+
+        // OTel A -> Native B is resolved by the W3C trace-link index.
         when(linkIndexDao.select(any(byte[].class), anyCollection())).thenAnswer(invocation -> {
             byte[] traceId = invocation.getArgument(0);
             Collection<Long> parentSpanIds = invocation.getArgument(1);
-            if (Arrays.equals(traceId, upstreamW3cTraceId.getId()) && parentSpanIds.contains(upstreamW3cSpan.getSpanId())) {
-                return Map.of(upstreamW3cSpan.getSpanId(),
-                        List.of(new W3cNativeTraceLink(upstreamW3cSpan.getSpanId(), nativeAgentTraceId, nativeAgentSpan.getSpanId())));
+            if (Arrays.equals(traceId, upstreamW3cTraceId.getId())
+                    && parentSpanIds.contains(upstreamW3cSpanId)) {
+                return Map.of(upstreamW3cSpanId,
+                        List.of(new W3cNativeTraceLink(upstreamW3cSpanId,
+                                nativeAgentTraceId, nativeAgentSpanId)));
             }
             return Map.of();
         });
 
-        // The W3C -> native association is discovered from the index. The existing explicit
-        // link then connects the native server span to the downstream W3C transaction.
-        SpanResult result = spanService.selectSpanAndLink(
-                upstreamW3cTraceId, INCLUDE_ALL, nativeAgentSpan.getSpanId(), downstreamW3cTraceId, UNLIMITED);
+        // Native B -> OTel C must be resolved by the Native-to-OTel reverse index.
+        when(nativeOtelLinkIndexDao.select(eq(nativeAgentTraceId), anyCollection())).thenReturn(Map.of(
+                nativeClientSpanId,
+                List.of(new NativeOtelTraceLink(nativeClientSpanId, nativeParentSpanId,
+                        nativeAgentTraceId, downstreamW3cTraceId, downstreamW3cSpanId))));
 
-        assertCallTree(result, upstreamW3cSpan, nativeAgentSpan, downstreamW3cSpan);
+        SpanResult result = spanService.selectSpan(upstreamW3cTraceId, INCLUDE_ALL);
+
+        assertEquals(TraceState.State.COMPLETE, result.traceState());
+        List<Align> aligns = result.callTree().values();
+        assertEquals(4, aligns.size(), "both index lookups must produce one nested W3C -> Native -> W3C tree");
+        assertEquals(upstreamW3cSpanId, aligns.get(0).getSpanId());
+        assertEquals(nativeAgentSpanId, aligns.get(1).getSpanId());
+        assertEquals(1, aligns.get(1).getDepth());
+        assertEquals(false, aligns.get(2).isSpan());
+        assertEquals(nativeClientSpanId, aligns.get(2).getSpanEventBo().getNextSpanId());
+        assertEquals(downstreamW3cSpanId, aligns.get(3).getSpanId());
+        assertEquals(3, aligns.get(3).getDepth());
     }
 
     @Test
