@@ -72,14 +72,12 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -215,28 +213,28 @@ public class SpanServiceImpl implements SpanService {
                                                       Predicate<SpanBo> mainSpanFilter,
                                                       ColumnGetCount columnGetCount,
                                                       TraceState.State matchType) {
-        final Set<Long> checkedSpanIds = new HashSet<>();
+        final List<Long> parentSpanIds = spans.stream()
+                .filter(mainSpanFilter)
+                .map(SpanBo::getSpanId)
+                .distinct()
+                .toList();
+        if (parentSpanIds.isEmpty()) {
+            return matchType;
+        }
+
+        final Map<Long, List<W3cNativeTraceLink>> linksByParentSpanId;
+        try {
+            // Use one HBase multi-get for all visible OTel spans instead of one RPC per span.
+            linksByParentSpanId = w3cTraceLinkIndexDao.orElseThrow()
+                    .select(transactionId.getId(), parentSpanIds);
+        } catch (RuntimeException e) {
+            logger.warn("Failed to read W3C native trace links. traceId:{}", transactionId, e);
+            return matchType;
+        }
+
         final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
-        final W3cTraceLinkIndexDao indexDao = w3cTraceLinkIndexDao.orElseThrow();
-
-        for (SpanBo span : spans) {
-            if (!mainSpanFilter.test(span)) {
-                continue;
-            }
-            final long parentSpanId = span.getSpanId();
-            if (!checkedSpanIds.add(parentSpanId)) {
-                continue;
-            }
-
-            final List<W3cNativeTraceLink> links;
-            try {
-                links = indexDao.select(transactionId.getId(), parentSpanId);
-            } catch (RuntimeException e) {
-                logger.warn("Failed to read W3C native trace links. traceId:{} parentSpanId:{}",
-                        transactionId, parentSpanId, e);
-                continue;
-            }
-
+        for (long parentSpanId : parentSpanIds) {
+            final List<W3cNativeTraceLink> links = linksByParentSpanId.getOrDefault(parentSpanId, List.of());
             for (W3cNativeTraceLink link : links) {
                 if (transactionId.equals(link.transactionId())) {
                     continue;
