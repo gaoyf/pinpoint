@@ -16,7 +16,6 @@
 
 package com.navercorp.pinpoint.collector.dao.hbase;
 
-import com.navercorp.pinpoint.common.hbase.HbaseOperations;
 import com.navercorp.pinpoint.common.hbase.HbaseTables;
 import com.navercorp.pinpoint.common.hbase.TableNameProvider;
 import com.navercorp.pinpoint.common.server.bo.AttributeBo;
@@ -27,12 +26,15 @@ import com.navercorp.pinpoint.common.trace.attribute.AttributeValueString;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.Put;
 import org.apache.hadoop.hbase.util.Bytes;
+import com.navercorp.pinpoint.common.hbase.async.HbasePutWriter;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Stores the relationship between an inbound W3C parent span and a sampled native Pinpoint
@@ -52,11 +54,11 @@ public class HbaseW3cTraceLinkIndexDao {
     private static final byte[] EMPTY_VALUE = new byte[0];
     private static final byte[] QUALIFIER_DELIMITER = new byte[]{0};
 
-    private final HbaseOperations hbaseOperations;
+    private final HbasePutWriter putWriter;
     private final TableNameProvider tableNameProvider;
 
-    public HbaseW3cTraceLinkIndexDao(HbaseOperations hbaseOperations, TableNameProvider tableNameProvider) {
-        this.hbaseOperations = Objects.requireNonNull(hbaseOperations, "hbaseOperations");
+    public HbaseW3cTraceLinkIndexDao(@Qualifier("hbasePutWriter") HbasePutWriter putWriter, TableNameProvider tableNameProvider) {
+        this.putWriter = Objects.requireNonNull(putWriter, "putWriter");
         this.tableNameProvider = Objects.requireNonNull(tableNameProvider, "tableNameProvider");
     }
 
@@ -64,25 +66,25 @@ public class HbaseW3cTraceLinkIndexDao {
      * Insert the association after the native Span has been persisted successfully.
      * Invalid or absent W3C attributes and non-native transactions are ignored.
      */
-    public void insert(SpanBo span) {
+    public CompletableFuture<Void> insert(SpanBo span) {
         Objects.requireNonNull(span, "span");
 
         ServerTraceId transactionId = span.getTransactionId();
         if (!(transactionId instanceof PinpointServerTraceId)) {
-            return;
+            return CompletableFuture.completedFuture(null);
         }
 
         String traceId = findStringAttribute(span.getAttributeBoList(), W3C_TRACE_ID_ATTRIBUTE);
         String parentSpanId = findStringAttribute(span.getAttributeBoList(), W3C_PARENT_SPAN_ID_ATTRIBUTE);
         if (!isHex(traceId, 32) || !isHex(parentSpanId, 16)) {
-            return;
+            return CompletableFuture.completedFuture(null);
         }
 
         final byte[] rowKey;
         try {
             rowKey = Bytes.add(HexFormat.of().parseHex(traceId), HexFormat.of().parseHex(parentSpanId));
         } catch (IllegalArgumentException e) {
-            return;
+            return CompletableFuture.completedFuture(null);
         }
 
         final byte[] qualifier = Bytes.add(
@@ -94,7 +96,7 @@ public class HbaseW3cTraceLinkIndexDao {
         put.addColumn(HbaseTables.W3C_TRACE_LINK_INDEX.getName(), qualifier, EMPTY_VALUE);
 
         TableName tableName = tableNameProvider.getTableName(HbaseTables.W3C_TRACE_LINK_INDEX.getTable());
-        hbaseOperations.put(tableName, put);
+        return putWriter.put(tableName, put);
     }
 
     private static String findStringAttribute(List<AttributeBo> attributes, String key) {
