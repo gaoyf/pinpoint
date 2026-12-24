@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -43,7 +44,7 @@ public class HbaseTraceService implements TraceService {
 
     private final TraceDao traceDao;
 
-    private final HbaseW3cTraceLinkIndexDao w3cTraceLinkIndexDao;
+    private final Optional<HbaseW3cTraceLinkIndexDao> w3cTraceLinkIndexDao;
 
     private final ScatterService scatterService;
 
@@ -53,7 +54,7 @@ public class HbaseTraceService implements TraceService {
     private final Executor grpcSpanServerExecutor;
 
     public HbaseTraceService(TraceDao traceDao,
-                             HbaseW3cTraceLinkIndexDao w3cTraceLinkIndexDao,
+                             Optional<HbaseW3cTraceLinkIndexDao> w3cTraceLinkIndexDao,
                              ScatterService scatterService,
                              ApplicationMapService applicationMapService,
                              SpanStorePublisher spanStorePublisher,
@@ -96,7 +97,7 @@ public class HbaseTraceService implements TraceService {
             if (result) {
                 try {
                     // Publish the association only after the native Span write has succeeded.
-                    w3cTraceLinkIndexDao.insert(spanBo);
+                    w3cTraceLinkIndexDao.ifPresent(dao -> dao.insert(spanBo));
                 } catch (Throwable e) {
                     // The auxiliary index must never turn a successful trace write into a failed one.
                     logger.warn("Failed to insert W3C trace link index for {}", spanBo.getTransactionId(), e);
