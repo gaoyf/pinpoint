@@ -59,6 +59,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -87,6 +88,7 @@ class W3cMixedTraceSpanServiceTest {
         agentInfoService = mock(AgentInfoService.class);
 
         when(serviceTypeRegistryService.findServiceType(anyInt())).thenReturn(ServiceType.UNKNOWN);
+        when(serviceTypeRegistryService.findServiceType(ServiceType.HTTP_CLIENT_4.getCode())).thenReturn(ServiceType.HTTP_CLIENT_4);
         when(serviceTypeRegistryService.findServiceTypeByName(anyString())).thenReturn(ServiceType.UNKNOWN);
         when(agentInfoService.findAgentInfo(anyString(), anyLong(), anyLong())).thenReturn(null);
         when(apiMetaDataDao.getApiMetaData(ArgumentMatchers.<List<ApiMetaDataDao.ApiMetaDataKey>>any()))
@@ -122,7 +124,7 @@ class W3cMixedTraceSpanServiceTest {
         SpanEventBo clientEvent = new SpanEventBo();
         clientEvent.setSequence((short) 0);
         clientEvent.setDepth(1);
-        clientEvent.setServiceType(ServiceType.HTTP_CLIENT.getCode());
+        clientEvent.setServiceType(ServiceType.HTTP_CLIENT_4.getCode());
         clientEvent.setNextSpanId(nativeClientSpanId);
         clientEvent.setTraceTime((int) SpanVersion.TRACE_V1, 10, 20);
         nativeRoot.addSpanEvent(clientEvent);
