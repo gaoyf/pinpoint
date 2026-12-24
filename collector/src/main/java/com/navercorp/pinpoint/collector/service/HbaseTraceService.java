@@ -18,6 +18,7 @@ package com.navercorp.pinpoint.collector.service;
 
 import com.navercorp.pinpoint.collector.applicationmap.service.ApplicationMapService;
 import com.navercorp.pinpoint.collector.dao.TraceDao;
+import com.navercorp.pinpoint.collector.dao.hbase.HbaseW3cTraceLinkIndexDao;
 import com.navercorp.pinpoint.collector.event.SpanStorePublisher;
 import com.navercorp.pinpoint.collector.scatter.service.ScatterService;
 import com.navercorp.pinpoint.common.server.bo.SpanBo;
@@ -42,6 +43,8 @@ public class HbaseTraceService implements TraceService {
 
     private final TraceDao traceDao;
 
+    private final HbaseW3cTraceLinkIndexDao w3cTraceLinkIndexDao;
+
     private final ScatterService scatterService;
 
     private final ApplicationMapService applicationMapService;
@@ -50,11 +53,13 @@ public class HbaseTraceService implements TraceService {
     private final Executor grpcSpanServerExecutor;
 
     public HbaseTraceService(TraceDao traceDao,
+                             HbaseW3cTraceLinkIndexDao w3cTraceLinkIndexDao,
                              ScatterService scatterService,
                              ApplicationMapService applicationMapService,
                              SpanStorePublisher spanStorePublisher,
                              @Qualifier("grpcSpanServerExecutor") Executor grpcSpanServerExecutor) {
         this.traceDao = Objects.requireNonNull(traceDao, "traceDao");
+        this.w3cTraceLinkIndexDao = Objects.requireNonNull(w3cTraceLinkIndexDao, "w3cTraceLinkIndexDao");
         this.scatterService = Objects.requireNonNull(scatterService, "scatterService");
         this.applicationMapService = Objects.requireNonNull(applicationMapService, "applicationMapService");
         this.publisher = Objects.requireNonNull(spanStorePublisher, "spanStorePublisher");
@@ -87,6 +92,15 @@ public class HbaseTraceService implements TraceService {
             final boolean result = throwable == null;
             if (logger.isTraceEnabled()) {
                 logger.trace("success {}", result);
+            }
+            if (result) {
+                try {
+                    // Publish the association only after the native Span write has succeeded.
+                    w3cTraceLinkIndexDao.insert(spanBo);
+                } catch (Throwable e) {
+                    // The auxiliary index must never turn a successful trace write into a failed one.
+                    logger.warn("Failed to insert W3C trace link index for {}", spanBo.getTransactionId(), e);
+                }
             }
             publisher.publishEvent(event, result);
         }, grpcSpanServerExecutor);
