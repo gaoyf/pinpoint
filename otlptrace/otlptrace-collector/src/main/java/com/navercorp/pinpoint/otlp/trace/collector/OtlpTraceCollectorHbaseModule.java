@@ -57,6 +57,7 @@ import org.springframework.context.annotation.PropertySource;
 })
 @ComponentScan({
         "com.navercorp.pinpoint.collector.dao.hbase",
+        "com.navercorp.pinpoint.otlp.trace.collector.dao.hbase",
 })
 @PropertySource(name = "OtlpTraceCollectorHbaseModule", value = {
         "classpath:hbase-root.properties",

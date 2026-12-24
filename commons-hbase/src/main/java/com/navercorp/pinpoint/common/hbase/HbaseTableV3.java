@@ -29,6 +29,8 @@ public enum HbaseTableV3 implements HbaseTable {
 
     W3C_TRACE_LINK_INDEX("W3CTraceLinkIndex"),
 
+    NATIVE_OTEL_TRACE_LINK_INDEX("NativeOtelTraceLinkIndex"),
+
     APPLICATION("Application"),
     AGENT_ID("AgentId");
 

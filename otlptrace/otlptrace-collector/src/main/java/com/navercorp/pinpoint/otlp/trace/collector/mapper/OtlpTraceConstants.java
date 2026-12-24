@@ -308,6 +308,11 @@ public class OtlpTraceConstants {
             ATTRIBUTE_KEY_MESSAGING_MESSAGE_ID,
             ATTRIBUTE_KEY_MESSAGING_CLIENT_ID,
             ATTRIBUTE_KEY_MESSAGING_CLIENT_ID_LEGACY,
+            // Pinpoint propagation headers are consumed by the native-to-OTel reverse-link mapper;
+            // do not duplicate their raw values in the user-facing Attribute row.
+            "http.request.header.pinpoint-traceid",
+            "http.request.header.pinpoint-spanid",
+            "http.request.header.pinpoint-pspanid",
             // shared network endpoint keys — consumed by the root/SpanEvent endPoint chains AND
             // by MessagingAttributeUtils.resolveEndPoint, so they stay in the static set until
             // the messaging paths join the consumedKeys mechanism.

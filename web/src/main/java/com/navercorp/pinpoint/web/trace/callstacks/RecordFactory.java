@@ -251,7 +251,8 @@ public class RecordFactory {
         }
         // W3C correlation attributes are internal index metadata, not user-facing span attributes.
         attributeBoList = attributeBoList.stream()
-                .filter(attribute -> !attribute.getKey().startsWith("pinpoint.w3c."))
+                .filter(attribute -> !attribute.getKey().startsWith("pinpoint.w3c.")
+                        && !attribute.getKey().startsWith("pinpoint.native."))
                 .toList();
         if (CollectionUtils.isEmpty(attributeBoList)) {
             return null;

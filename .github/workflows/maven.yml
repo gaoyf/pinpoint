@@ -1,10 +1,10 @@
-# This workflow validates the W3C/native trace-link changes with focused Maven tests.
+# This workflow validates W3C/native and native/OTel trace-link changes with focused Maven tests.
 
 name: Maven
 
 on:
   push:
-    branches: [ master, feature/w3c-native-trace-link-4.0.1 ]
+    branches: [ master, feature/w3c-native-trace-link-4.0.1, feature/native-otel-trace-link-4.0.1 ]
   pull_request:
     branches: [ master, 4.0.1-base ]
 
@@ -45,9 +45,9 @@ jobs:
     - name: Run W3C trace-link tests
       run: >
         ./mvnw --batch-mode -Pcode.coverage
-        -pl agent-module/bootstraps/bootstrap-core,commons-hbase,collector,web
+        -pl agent-module/bootstraps/bootstrap-core,commons-hbase,collector,otlptrace/otlptrace-collector,web
         -am
-        -Dtest=W3CTraceParentTest,RequestTraceReaderW3CTest,HbaseW3cTraceLinkIndexDaoTest,W3cTraceLinkIndexDaoTest,W3cMixedTraceSpanServiceTest
+        -Dtest=W3CTraceParentTest,RequestTraceReaderW3CTest,HbaseW3cTraceLinkIndexDaoTest,W3cTraceLinkIndexDaoTest,NativeOtelTraceLinkIndexDaoTest,W3cMixedTraceSpanServiceTest
         -Dsurefire.failIfNoSpecifiedTests=false
         package
         --file pom.xml
