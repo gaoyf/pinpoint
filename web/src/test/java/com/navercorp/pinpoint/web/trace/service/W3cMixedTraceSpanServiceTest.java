@@ -99,6 +99,33 @@ class W3cMixedTraceSpanServiceTest {
                 agentInfoService);
     }
 
+
+    @Test
+    void selectSpanDisplaysW3cParentChildAndNativeAgentInOneTree() {
+        OtelServerTraceId w3cTraceId = OtelServerTraceId.of("55555555555555555555555555555555");
+        PinpointServerTraceId nativeTraceId = new PinpointServerTraceId("native-d", 1000L, 1L);
+
+        SpanBo w3cRoot = span(TraceSourceType.OPENTELEMETRY, w3cTraceId, "otel-root", 0x51L, -1L, 1000L);
+        SpanBo w3cChild = span(TraceSourceType.OPENTELEMETRY, w3cTraceId, "otel-child", 0x52L, 0x51L, 1050L);
+        SpanBo nativeChild = span(TraceSourceType.PINPOINT, nativeTraceId, "native-d", 0x53L, -1L, 1100L);
+
+        stubTrace(w3cTraceId, w3cRoot, w3cChild);
+        stubTrace(nativeTraceId, nativeChild);
+        when(linkIndexDao.select(any(byte[].class), anyCollection())).thenAnswer(invocation -> {
+            byte[] traceId = invocation.getArgument(0);
+            Collection<Long> parentSpanIds = invocation.getArgument(1);
+            if (Arrays.equals(traceId, w3cTraceId.getId()) && parentSpanIds.contains(w3cChild.getSpanId())) {
+                return Map.of(w3cChild.getSpanId(),
+                        List.of(new W3cNativeTraceLink(w3cChild.getSpanId(), nativeTraceId, nativeChild.getSpanId())));
+            }
+            return Map.of();
+        });
+
+        SpanResult result = spanService.selectSpan(w3cTraceId, INCLUDE_ALL);
+
+        assertCallTree(result, w3cRoot, w3cChild, nativeChild);
+    }
+
     @Test
     void displaysW3cAgentW3cAsOneNestedCallTree() {
         OtelServerTraceId upstreamW3cTraceId = OtelServerTraceId.of("11111111111111111111111111111111");
