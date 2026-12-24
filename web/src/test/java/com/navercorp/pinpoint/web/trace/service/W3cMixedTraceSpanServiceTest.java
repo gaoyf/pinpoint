@@ -93,6 +93,7 @@ class W3cMixedTraceSpanServiceTest {
         spanService = new SpanServiceImpl(
                 traceDao,
                 Optional.of(linkIndexDao),
+                Optional.empty(),
                 sqlMetaDataDao,
                 sqlUidMetaDataDao,
                 Optional.empty(),
