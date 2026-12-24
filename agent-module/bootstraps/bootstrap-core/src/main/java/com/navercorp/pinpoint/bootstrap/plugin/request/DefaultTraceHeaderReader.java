@@ -81,7 +81,14 @@ public class DefaultTraceHeaderReader<T> implements TraceHeaderReader<T> {
             logger.debug("SamplingFlag={}", samplingFlag);
         }
 
-        return SamplingFlagUtils.isSamplingFlag(samplingFlag);
+        if (samplingFlag != null) {
+            return SamplingFlagUtils.isSamplingFlag(samplingFlag);
+        }
+
+        // A W3C-only caller does not send Pinpoint's sampling header.
+        // Let the native agent apply its local sampling policy instead of
+        // treating the request as explicitly unsampled.
+        return W3CTraceParent.parse(requestAdaptor.getHeader(request, "traceparent")) != null;
     }
 
 }
