@@ -82,6 +82,8 @@ class W3cMixedTraceSpanServiceTest {
         traceDao = mock(TraceDao.class);
         linkIndexDao = mock(W3cTraceLinkIndexDao.class);
         nativeOtelLinkIndexDao = mock(NativeOtelTraceLinkIndexDao.class);
+        when(linkIndexDao.select(any(byte[].class), anyCollection())).thenReturn(Map.of());
+        when(nativeOtelLinkIndexDao.select(any(ServerTraceId.class), anyCollection())).thenReturn(Map.of());
         apiMetaDataDao = mock(ApiMetaDataDao.class);
         SqlMetaDataDao sqlMetaDataDao = mock(SqlMetaDataDao.class);
         SqlUidMetaDataDao sqlUidMetaDataDao = mock(SqlUidMetaDataDao.class);
