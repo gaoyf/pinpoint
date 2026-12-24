@@ -207,12 +207,13 @@ public class SpanServiceImpl implements SpanService {
         return new SpanResult(matchType, callTreeIterator);
     }
 
-    private TraceState.State graftW3cNativeLinks(SpanCallTree mainSpanTree,
-                                                      OtelServerTraceId transactionId,
-                                                      List<SpanBo> spans,
-                                                      Predicate<SpanBo> mainSpanFilter,
-                                                      ColumnGetCount columnGetCount,
-                                                      TraceState.State matchType) {
+    private TraceState.State graftW3cNativeLinks(
+            SpanCallTree mainSpanTree,
+            OtelServerTraceId transactionId,
+            List<SpanBo> spans,
+            Predicate<SpanBo> mainSpanFilter,
+            ColumnGetCount columnGetCount,
+            TraceState.State matchType) {
         final List<Long> parentSpanIds = spans.stream()
                 .filter(mainSpanFilter)
                 .map(SpanBo::getSpanId)
