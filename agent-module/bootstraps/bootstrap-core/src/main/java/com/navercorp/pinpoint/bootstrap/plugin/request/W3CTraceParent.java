@@ -80,9 +80,7 @@ final class W3CTraceParent {
     private static boolean isHex(String value) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (!((c >= '0' && c <= '9')
-                    || (c >= 'a' && c <= 'f')
-                    )) {
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) {
                 return false;
             }
         }
