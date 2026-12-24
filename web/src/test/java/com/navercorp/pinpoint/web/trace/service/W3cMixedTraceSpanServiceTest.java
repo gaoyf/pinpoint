@@ -36,6 +36,7 @@ import com.navercorp.pinpoint.web.trace.dao.TraceDao;
 import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao;
 import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao.W3cNativeTraceLink;
 import com.navercorp.pinpoint.web.trace.span.Align;
+import com.navercorp.pinpoint.web.trace.span.TraceState;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -185,6 +186,7 @@ class W3cMixedTraceSpanServiceTest {
     }
 
     private void assertCallTree(SpanResult result, SpanBo... expectedSpans) {
+        assertEquals(TraceState.State.COMPLETE, result.traceState(), "all linked trace segments should resolve");
         List<Align> aligns = result.callTree().values();
         assertEquals(expectedSpans.length, aligns.size(), "all mixed spans must be present in the Web call tree");
         for (int i = 0; i < expectedSpans.length; i++) {
