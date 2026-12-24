@@ -1,0 +1,227 @@
+/*
+ * Copyright 2026 NAVER Corp.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.navercorp.pinpoint.web.trace.service;
+
+import com.navercorp.pinpoint.common.hbase.bo.ColumnGetCount;
+import com.navercorp.pinpoint.common.server.bo.ApiMetaDataBo;
+import com.navercorp.pinpoint.common.server.bo.SpanBo;
+import com.navercorp.pinpoint.common.server.bo.SpanOwner;
+import com.navercorp.pinpoint.common.server.bo.TraceSourceType;
+import com.navercorp.pinpoint.common.server.trace.OtelServerTraceId;
+import com.navercorp.pinpoint.common.server.trace.PinpointServerTraceId;
+import com.navercorp.pinpoint.common.server.trace.ServerTraceId;
+import com.navercorp.pinpoint.common.trace.ServiceType;
+import com.navercorp.pinpoint.io.SpanVersion;
+import com.navercorp.pinpoint.loader.service.ServiceTypeRegistryService;
+import com.navercorp.pinpoint.web.dao.ApiMetaDataDao;
+import com.navercorp.pinpoint.web.dao.SqlMetaDataDao;
+import com.navercorp.pinpoint.web.dao.SqlUidMetaDataDao;
+import com.navercorp.pinpoint.web.dao.StringMetaDataDao;
+import com.navercorp.pinpoint.web.service.AgentInfoService;
+import com.navercorp.pinpoint.web.service.FetchResult;
+import com.navercorp.pinpoint.web.trace.dao.TraceDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao.W3cNativeTraceLink;
+import com.navercorp.pinpoint.web.trace.span.Align;
+import com.navercorp.pinpoint.web.trace.span.TraceState;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.function.Predicate;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class W3cMixedTraceSpanServiceTest {
+
+    private static final ColumnGetCount UNLIMITED = ColumnGetCount.UNLIMITED_COLUMN_GET_COUNT;
+    private static final Predicate<SpanBo> INCLUDE_ALL = span -> true;
+
+    private TraceDao traceDao;
+    private W3cTraceLinkIndexDao linkIndexDao;
+    private ApiMetaDataDao apiMetaDataDao;
+    private AgentInfoService agentInfoService;
+    private SpanServiceImpl spanService;
+
+    @BeforeEach
+    void setUp() {
+        traceDao = mock(TraceDao.class);
+        linkIndexDao = mock(W3cTraceLinkIndexDao.class);
+        apiMetaDataDao = mock(ApiMetaDataDao.class);
+        SqlMetaDataDao sqlMetaDataDao = mock(SqlMetaDataDao.class);
+        SqlUidMetaDataDao sqlUidMetaDataDao = mock(SqlUidMetaDataDao.class);
+        StringMetaDataDao stringMetaDataDao = mock(StringMetaDataDao.class);
+        ServiceTypeRegistryService serviceTypeRegistryService = mock(ServiceTypeRegistryService.class);
+        agentInfoService = mock(AgentInfoService.class);
+
+        when(serviceTypeRegistryService.findServiceType(anyInt())).thenReturn(ServiceType.UNKNOWN);
+        when(serviceTypeRegistryService.findServiceTypeByName(anyString())).thenReturn(ServiceType.UNKNOWN);
+        when(agentInfoService.findAgentInfo(anyString(), anyLong(), anyLong())).thenReturn(null);
+        when(apiMetaDataDao.getApiMetaData(ArgumentMatchers.<List<ApiMetaDataDao.ApiMetaDataKey>>any()))
+                .thenAnswer(invocation -> {
+                    List<ApiMetaDataDao.ApiMetaDataKey> keys = invocation.getArgument(0);
+                    return keys.stream().map(key -> List.<ApiMetaDataBo>of()).collect(Collectors.toList());
+                });
+
+        spanService = new SpanServiceImpl(
+                traceDao,
+                Optional.of(linkIndexDao),
+                sqlMetaDataDao,
+                sqlUidMetaDataDao,
+                Optional.empty(),
+                apiMetaDataDao,
+                stringMetaDataDao,
+                serviceTypeRegistryService,
+                agentInfoService);
+    }
+
+
+    @Test
+    void selectSpanDisplaysW3cParentChildAndNativeAgentInOneTree() {
+        OtelServerTraceId w3cTraceId = OtelServerTraceId.of("55555555555555555555555555555555");
+        PinpointServerTraceId nativeTraceId = new PinpointServerTraceId("native-d", 1000L, 1L);
+
+        SpanBo w3cRoot = span(TraceSourceType.OPENTELEMETRY, w3cTraceId, "otel-root", 0x51L, -1L, 1000L);
+        SpanBo w3cChild = span(TraceSourceType.OPENTELEMETRY, w3cTraceId, "otel-child", 0x52L, 0x51L, 1050L);
+        SpanBo nativeChild = span(TraceSourceType.PINPOINT, nativeTraceId, "native-d", 0x53L, -1L, 1100L);
+
+        stubTrace(w3cTraceId, w3cRoot, w3cChild);
+        stubTrace(nativeTraceId, nativeChild);
+        when(linkIndexDao.select(ArgumentMatchers.<byte[]>any(), anyCollection())).thenAnswer(invocation -> {
+            byte[] traceId = invocation.getArgument(0);
+            Collection<Long> parentSpanIds = invocation.getArgument(1);
+            if (Arrays.equals(traceId, w3cTraceId.getId()) && parentSpanIds.contains(w3cChild.getSpanId())) {
+                return Map.of(w3cChild.getSpanId(),
+                        List.of(new W3cNativeTraceLink(w3cChild.getSpanId(), nativeTraceId, nativeChild.getSpanId())));
+            }
+            return Map.of();
+        });
+
+        SpanResult result = spanService.selectSpan(w3cTraceId, INCLUDE_ALL);
+
+        assertCallTree(result, w3cRoot, w3cChild, nativeChild);
+    }
+
+    @Test
+    void displaysW3cAgentW3cAsOneNestedCallTree() {
+        OtelServerTraceId upstreamW3cTraceId = OtelServerTraceId.of("11111111111111111111111111111111");
+        OtelServerTraceId downstreamW3cTraceId = OtelServerTraceId.of("33333333333333333333333333333333");
+        PinpointServerTraceId nativeAgentTraceId = new PinpointServerTraceId("native-b", 1000L, 1L);
+
+        SpanBo upstreamW3cSpan = span(TraceSourceType.OPENTELEMETRY, upstreamW3cTraceId, "otel-a", 0x11L, -1L, 1000L);
+        SpanBo nativeAgentSpan = span(TraceSourceType.PINPOINT, nativeAgentTraceId, "native-b", 0x22L, -1L, 1100L);
+        SpanBo downstreamW3cSpan = span(TraceSourceType.OPENTELEMETRY, downstreamW3cTraceId, "otel-c", 0x33L, -1L, 1200L);
+
+        stubTrace(upstreamW3cTraceId, upstreamW3cSpan);
+        stubTrace(nativeAgentTraceId, nativeAgentSpan);
+        stubTrace(downstreamW3cTraceId, downstreamW3cSpan);
+        when(linkIndexDao.select(any(byte[].class), anyCollection())).thenAnswer(invocation -> {
+            byte[] traceId = invocation.getArgument(0);
+            Collection<Long> parentSpanIds = invocation.getArgument(1);
+            if (Arrays.equals(traceId, upstreamW3cTraceId.getId()) && parentSpanIds.contains(upstreamW3cSpan.getSpanId())) {
+                return Map.of(upstreamW3cSpan.getSpanId(),
+                        List.of(new W3cNativeTraceLink(upstreamW3cSpan.getSpanId(), nativeAgentTraceId, nativeAgentSpan.getSpanId())));
+            }
+            return Map.of();
+        });
+
+        // The W3C -> native association is discovered from the index. The existing explicit
+        // link then connects the native server span to the downstream W3C transaction.
+        SpanResult result = spanService.selectSpanAndLink(
+                upstreamW3cTraceId, INCLUDE_ALL, nativeAgentSpan.getSpanId(), downstreamW3cTraceId, UNLIMITED);
+
+        assertCallTree(result, upstreamW3cSpan, nativeAgentSpan, downstreamW3cSpan);
+    }
+
+    @Test
+    void displaysAgentW3cAgentAsOneNestedCallTree() {
+        PinpointServerTraceId nativeUpstreamTraceId = new PinpointServerTraceId("native-a", 1000L, 1L);
+        OtelServerTraceId middleW3cTraceId = OtelServerTraceId.of("22222222222222222222222222222222");
+        PinpointServerTraceId nativeDownstreamTraceId = new PinpointServerTraceId("native-c", 1000L, 1L);
+
+        SpanBo nativeUpstreamSpan = span(TraceSourceType.PINPOINT, nativeUpstreamTraceId, "native-a", 0x41L, -1L, 1000L);
+        SpanBo middleW3cSpan = span(TraceSourceType.OPENTELEMETRY, middleW3cTraceId, "otel-b", 0x42L, -1L, 1100L);
+        SpanBo nativeDownstreamSpan = span(TraceSourceType.PINPOINT, nativeDownstreamTraceId, "native-c", 0x43L, -1L, 1200L);
+
+        stubTrace(nativeUpstreamTraceId, nativeUpstreamSpan);
+        stubTrace(middleW3cTraceId, middleW3cSpan);
+        stubTrace(nativeDownstreamTraceId, nativeDownstreamSpan);
+        when(linkIndexDao.select(any(byte[].class), anyCollection())).thenAnswer(invocation -> {
+            byte[] traceId = invocation.getArgument(0);
+            Collection<Long> parentSpanIds = invocation.getArgument(1);
+            if (Arrays.equals(traceId, middleW3cTraceId.getId()) && parentSpanIds.contains(middleW3cSpan.getSpanId())) {
+                return Map.of(middleW3cSpan.getSpanId(),
+                        List.of(new W3cNativeTraceLink(middleW3cSpan.getSpanId(), nativeDownstreamTraceId, nativeDownstreamSpan.getSpanId())));
+            }
+            return Map.of();
+        });
+
+        // The native -> W3C relationship is supplied by the existing explicit link path.
+        // The W3C segment must then resolve its native child automatically through the index.
+        // Keep the main-trace filter scoped to the native caller: linked OTel spans must not
+        // inherit this filter or the middle segment would disappear from the rendered tree.
+        Predicate<SpanBo> nativeCallerFilter = span -> "native-a".equals(span.getAgentId());
+        SpanResult result = spanService.selectSpanAndLink(
+                nativeUpstreamTraceId, nativeCallerFilter, nativeUpstreamSpan.getSpanId(), middleW3cTraceId, UNLIMITED);
+
+        assertCallTree(result, nativeUpstreamSpan, middleW3cSpan, nativeDownstreamSpan);
+    }
+
+    private void stubTrace(ServerTraceId transactionId, SpanBo... spans) {
+        List<SpanBo> spanList = List.of(spans);
+        when(traceDao.selectSpan(ArgumentMatchers.eq(transactionId), ArgumentMatchers.<ColumnGetCount>any()))
+                .thenReturn(new FetchResult<>(spanList.size(), spanList));
+    }
+
+    private SpanBo span(TraceSourceType sourceType, ServerTraceId transactionId,
+                        String agentId, long spanId, long parentSpanId, long startTime) {
+        SpanOwner owner = new SpanOwner();
+        owner.setApplicationName("mixed-trace-test");
+        owner.setAgentId(agentId);
+        owner.setAgentStartTime(1000L);
+
+        SpanBo span = new SpanBo(sourceType, owner);
+        span.setTransactionId(transactionId);
+        span.setSpanId(spanId);
+        span.setParentSpanId(parentSpanId);
+        span.setTraceTime((int) SpanVersion.TRACE_V1, startTime, 100);
+        return span;
+    }
+
+    private void assertCallTree(SpanResult result, SpanBo... expectedSpans) {
+        assertEquals(TraceState.State.COMPLETE, result.traceState(), "all linked trace segments should resolve");
+        List<Align> aligns = result.callTree().values();
+        assertEquals(expectedSpans.length, aligns.size(), "all mixed spans must be present in the Web call tree");
+        for (int i = 0; i < expectedSpans.length; i++) {
+            assertEquals(expectedSpans[i].getSpanId(), aligns.get(i).getSpanId(), "span order at index " + i);
+            assertEquals(i, aligns.get(i).getDepth(), "call-tree depth at index " + i);
+        }
+    }
+}

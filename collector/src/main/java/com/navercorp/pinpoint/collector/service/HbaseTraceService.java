@@ -18,6 +18,7 @@ package com.navercorp.pinpoint.collector.service;
 
 import com.navercorp.pinpoint.collector.applicationmap.service.ApplicationMapService;
 import com.navercorp.pinpoint.collector.dao.TraceDao;
+import com.navercorp.pinpoint.collector.dao.hbase.HbaseW3cTraceLinkIndexDao;
 import com.navercorp.pinpoint.collector.event.SpanStorePublisher;
 import com.navercorp.pinpoint.collector.scatter.service.ScatterService;
 import com.navercorp.pinpoint.common.server.bo.SpanBo;
@@ -30,6 +31,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -42,6 +44,8 @@ public class HbaseTraceService implements TraceService {
 
     private final TraceDao traceDao;
 
+    private final Optional<HbaseW3cTraceLinkIndexDao> w3cTraceLinkIndexDao;
+
     private final ScatterService scatterService;
 
     private final ApplicationMapService applicationMapService;
@@ -50,11 +54,13 @@ public class HbaseTraceService implements TraceService {
     private final Executor grpcSpanServerExecutor;
 
     public HbaseTraceService(TraceDao traceDao,
+                             Optional<HbaseW3cTraceLinkIndexDao> w3cTraceLinkIndexDao,
                              ScatterService scatterService,
                              ApplicationMapService applicationMapService,
                              SpanStorePublisher spanStorePublisher,
                              @Qualifier("grpcSpanServerExecutor") Executor grpcSpanServerExecutor) {
         this.traceDao = Objects.requireNonNull(traceDao, "traceDao");
+        this.w3cTraceLinkIndexDao = Objects.requireNonNull(w3cTraceLinkIndexDao, "w3cTraceLinkIndexDao");
         this.scatterService = Objects.requireNonNull(scatterService, "scatterService");
         this.applicationMapService = Objects.requireNonNull(applicationMapService, "applicationMapService");
         this.publisher = Objects.requireNonNull(spanStorePublisher, "spanStorePublisher");
@@ -87,6 +93,27 @@ public class HbaseTraceService implements TraceService {
             final boolean result = throwable == null;
             if (logger.isTraceEnabled()) {
                 logger.trace("success {}", result);
+            }
+            if (result && w3cTraceLinkIndexDao.isPresent()) {
+                try {
+                    // Start the auxiliary index write only after the native Span write has succeeded.
+                    // Publish the store event after the index future completes so a newly visible trace
+                    // is immediately linkable from the Web UI.
+                    Optional<CompletableFuture<Void>> indexFuture = w3cTraceLinkIndexDao.get().insert(spanBo);
+                    if (indexFuture.isPresent()) {
+                        indexFuture.get().whenCompleteAsync((indexUnused, indexThrowable) -> {
+                            if (indexThrowable != null) {
+                                // The auxiliary index must never turn a successful trace write into a failed one.
+                                logger.warn("Failed to insert W3C trace link index for {}", spanBo.getTransactionId(), indexThrowable);
+                            }
+                            publisher.publishEvent(event, true);
+                        }, grpcSpanServerExecutor);
+                        return;
+                    }
+                } catch (Throwable e) {
+                    // A synchronous index submission failure must not affect the primary trace write.
+                    logger.warn("Failed to submit W3C trace link index for {}", spanBo.getTransactionId(), e);
+                }
             }
             publisher.publishEvent(event, result);
         }, grpcSpanServerExecutor);

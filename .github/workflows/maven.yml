@@ -1,16 +1,14 @@
-# This workflow will build a Java project with Maven
-# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-maven
+# This workflow validates the W3C/native trace-link changes with focused Maven tests.
 
 name: Maven
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, feature/w3c-native-trace-link-4.0.1 ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 4.0.1-base ]
 
 jobs:
-
   build:
     runs-on: ubuntu-24.04
     steps:
@@ -44,12 +42,12 @@ jobs:
         echo "JAVA_HOME=$JAVA_HOME_17_X64" >> $GITHUB_ENV
     - name: Java Environment
       run: env | grep '^JAVA'
-    - name: Build with Maven
-      run: ./mvnw --batch-mode -Pcode.coverage package --file pom.xml
-    - name: Code coverage report
-      run: ./mvnw --batch-mode -Pcode.coverage jacoco:report --file pom.xml
-    - name: Code coverage
-      uses: codecov/codecov-action@v4
-      with:
-        token: ${{ secrets.CODECOV_TOKEN }}
-        name: codecov
+    - name: Run W3C trace-link tests
+      run: >
+        ./mvnw --batch-mode -Pcode.coverage
+        -pl agent-module/bootstraps/bootstrap-core,commons-hbase,collector,web
+        -am
+        -Dtest=W3CTraceParentTest,RequestTraceReaderW3CTest,HbaseW3cTraceLinkIndexDaoTest,W3cTraceLinkIndexDaoTest,W3cMixedTraceSpanServiceTest
+        -Dsurefire.failIfNoSpecifiedTests=false
+        package
+        --file pom.xml

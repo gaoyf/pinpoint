@@ -81,7 +81,14 @@ public class DefaultTraceHeaderReader<T> implements TraceHeaderReader<T> {
             logger.debug("SamplingFlag={}", samplingFlag);
         }
 
-        return SamplingFlagUtils.isSamplingFlag(samplingFlag);
+        if (samplingFlag != null) {
+            return SamplingFlagUtils.isSamplingFlag(samplingFlag);
+        }
+
+        // The absence of Pinpoint's sampling header does not mean that the
+        // caller explicitly disabled sampling. Let the native agent apply its
+        // local sampling policy, regardless of whether a W3C header is present.
+        return true;
     }
 
 }

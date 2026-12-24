@@ -249,6 +249,13 @@ public class RecordFactory {
         if (CollectionUtils.isEmpty(attributeBoList)) {
             return null;
         }
+        // W3C correlation attributes are internal index metadata, not user-facing span attributes.
+        attributeBoList = attributeBoList.stream()
+                .filter(attribute -> !attribute.getKey().startsWith("pinpoint.w3c."))
+                .toList();
+        if (CollectionUtils.isEmpty(attributeBoList)) {
+            return null;
+        }
         String arguments = attributeBoWriter.toJson(attributeBoList);
         return new AnnotationRecord(depth, getNextId(), parentId, "Attribute", arguments, true);
     }

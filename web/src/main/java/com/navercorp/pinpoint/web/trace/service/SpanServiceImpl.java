@@ -28,6 +28,7 @@ import com.navercorp.pinpoint.common.server.bo.SpanBo;
 import com.navercorp.pinpoint.common.server.bo.SqlMetaDataBo;
 import com.navercorp.pinpoint.common.server.bo.SqlUidMetaDataBo;
 import com.navercorp.pinpoint.common.server.bo.StringMetaDataBo;
+import com.navercorp.pinpoint.common.server.trace.OtelServerTraceId;
 import com.navercorp.pinpoint.common.server.trace.ServerTraceId;
 import com.navercorp.pinpoint.common.server.uid.ServiceUid;
 import com.navercorp.pinpoint.common.server.util.AnnotationUtils;
@@ -48,6 +49,8 @@ import com.navercorp.pinpoint.web.dao.StringMetaDataDao;
 import com.navercorp.pinpoint.web.service.AgentInfoService;
 import com.navercorp.pinpoint.web.service.FetchResult;
 import com.navercorp.pinpoint.web.trace.dao.TraceDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao;
+import com.navercorp.pinpoint.web.trace.dao.hbase.W3cTraceLinkIndexDao.W3cNativeTraceLink;
 import com.navercorp.pinpoint.web.trace.security.MetaDataFilter;
 import com.navercorp.pinpoint.web.trace.security.MetaDataFilter.MetaData;
 import com.navercorp.pinpoint.web.trace.span.Align;
@@ -92,6 +95,8 @@ public class SpanServiceImpl implements SpanService {
 
     private final TraceDao traceDao;
 
+    private final Optional<W3cTraceLinkIndexDao> w3cTraceLinkIndexDao;
+
     private final SqlMetaDataDao sqlMetaDataDao;
 
     private final SqlUidMetaDataDao sqlUidMetaDataDao;
@@ -112,6 +117,7 @@ public class SpanServiceImpl implements SpanService {
     private final AnnotationCallbackExecutor annotationCallback;
 
     public SpanServiceImpl(TraceDao traceDao,
+                           Optional<W3cTraceLinkIndexDao> w3cTraceLinkIndexDao,
                            SqlMetaDataDao sqlMetaDataDao,
                            SqlUidMetaDataDao sqlUidMetaDataDao,
                            Optional<MetaDataFilter> metaDataFilter,
@@ -120,6 +126,7 @@ public class SpanServiceImpl implements SpanService {
                            ServiceTypeRegistryService serviceTypeRegistryService,
                            AgentInfoService agentInfoService) {
         this.traceDao = Objects.requireNonNull(traceDao, "traceDao");
+        this.w3cTraceLinkIndexDao = Objects.requireNonNull(w3cTraceLinkIndexDao, "w3cTraceLinkIndexDao");
         this.sqlMetaDataDao = Objects.requireNonNull(sqlMetaDataDao, "sqlMetaDataDao");
         this.sqlUidMetaDataDao = Objects.requireNonNull(sqlUidMetaDataDao, "sqlUidMetaDataDao");
         this.metaDataFilter = Objects.requireNonNull(metaDataFilter, "metaDataFilter").orElse(null);
@@ -163,6 +170,10 @@ public class SpanServiceImpl implements SpanService {
 
         final boolean isReachedLimit = columnGetCount.isReachedLimit(fetchResult.fetchCount());
 
+        if (transactionId instanceof OtelServerTraceId otelTraceId && w3cTraceLinkIndexDao.isPresent()) {
+            return selectOtelSpanWithNativeLinks(otelTraceId, spans, filter, isReachedLimit, columnGetCount);
+        }
+
         final SpanResult result = order(spans, filter, isReachedLimit);
         final CallTreeIterator callTreeIterator = result.callTree();
         final List<Align> values = callTreeIterator.values();
@@ -171,6 +182,72 @@ public class SpanServiceImpl implements SpanService {
 
         // TODO need to at least show the row data when root span is not found.
         return result;
+    }
+
+    private SpanResult selectOtelSpanWithNativeLinks(OtelServerTraceId transactionId,
+                                                       List<SpanBo> spans,
+                                                       Predicate<SpanBo> filter,
+                                                       boolean isReachedLimit,
+                                                       ColumnGetCount columnGetCount) {
+        final SpanAligner mainAligner = new SpanAligner(spans, filter, serviceTypeRegistryService);
+        final CallTree mainTree = mainAligner.align();
+
+        TraceState.State matchType = mainAligner.getMatchType();
+        if (matchType == TraceState.State.PROGRESS && isReachedLimit) {
+            matchType = TraceState.State.OVERFLOW;
+        }
+
+        if (mainTree instanceof SpanCallTree mainSpanTree) {
+            matchType = graftW3cNativeLinks(mainSpanTree, transactionId, spans, filter, columnGetCount, matchType);
+        }
+
+        final CallTreeIterator callTreeIterator = mainTree.iterator();
+        final List<Align> values = callTreeIterator.values();
+        annotationCallback.replacement(values, prefetchMetaData(values));
+        return new SpanResult(matchType, callTreeIterator);
+    }
+
+    private TraceState.State graftW3cNativeLinks(
+            SpanCallTree mainSpanTree,
+            OtelServerTraceId transactionId,
+            List<SpanBo> spans,
+            Predicate<SpanBo> mainSpanFilter,
+            ColumnGetCount columnGetCount,
+            TraceState.State matchType) {
+        final List<Long> parentSpanIds = spans.stream()
+                .filter(mainSpanFilter)
+                .map(SpanBo::getSpanId)
+                .distinct()
+                .toList();
+        if (parentSpanIds.isEmpty()) {
+            return matchType;
+        }
+
+        final Map<Long, List<W3cNativeTraceLink>> linksByParentSpanId;
+        try {
+            // Use one HBase multi-get for all visible OTel spans instead of one RPC per span.
+            linksByParentSpanId = w3cTraceLinkIndexDao.orElseThrow()
+                    .select(transactionId.getId(), parentSpanIds);
+        } catch (RuntimeException e) {
+            logger.warn("Failed to read W3C native trace links. traceId:{}", transactionId, e);
+            return matchType;
+        }
+
+        final Predicate<SpanBo> includeAllLinkedSpans = span -> true;
+        for (long parentSpanId : parentSpanIds) {
+            final List<W3cNativeTraceLink> links = linksByParentSpanId.getOrDefault(parentSpanId, List.of());
+            for (W3cNativeTraceLink link : links) {
+                if (transactionId.equals(link.transactionId())) {
+                    continue;
+                }
+                final boolean grafted = graftLinkedTree(mainSpanTree, includeAllLinkedSpans,
+                        parentSpanId, link.transactionId(), columnGetCount, link.spanId());
+                if (!grafted && matchType == TraceState.State.COMPLETE) {
+                    matchType = TraceState.State.PROGRESS;
+                }
+            }
+        }
+        return matchType;
     }
 
     @Override
@@ -201,6 +278,14 @@ public class SpanServiceImpl implements SpanService {
             matchType = TraceState.State.OVERFLOW;
         }
 
+        // Resolve W3C -> native links first. The explicit link may target a native span
+        // that only becomes visible after this graft (W3C -> Agent -> W3C).
+        if (transactionId instanceof OtelServerTraceId otelTraceId
+                && w3cTraceLinkIndexDao.isPresent()
+                && mainTree instanceof SpanCallTree mainSpanTree) {
+            matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, filter, columnGetCount, matchType);
+        }
+
         // Skip graft when link target equals main transaction; grafting would duplicate the tree under itself.
         if (transactionId.equals(linkServerTraceId)) {
             logger.warn("Skip OTel link graft: link target equals main transaction. transactionId={}", transactionId);
@@ -222,6 +307,12 @@ public class SpanServiceImpl implements SpanService {
     private boolean graftLinkedTree(SpanCallTree mainSpanTree, Predicate<SpanBo> filter,
                                     long graftSpanId, ServerTraceId linkServerTraceId,
                                     ColumnGetCount columnGetCount) {
+        return graftLinkedTree(mainSpanTree, filter, graftSpanId, linkServerTraceId, columnGetCount, null);
+    }
+
+    private boolean graftLinkedTree(SpanCallTree mainSpanTree, Predicate<SpanBo> filter,
+                                    long graftSpanId, ServerTraceId linkServerTraceId,
+                                    ColumnGetCount columnGetCount, Long expectedLinkedSpanId) {
         // Main tree is the OTel Link target (upstream); upstream has no Link annotation pointing back,
         // so we locate the graft point by matching the upstream span's spanId directly.
         final CallTreeNode targetNode = findSpanNode(mainSpanTree.getRoot(), graftSpanId);
@@ -236,12 +327,33 @@ public class SpanServiceImpl implements SpanService {
             logger.warn("Linked spans not found. linkServerTraceId:{}", linkServerTraceId);
             return false;
         }
+        if (expectedLinkedSpanId != null
+                && linkedSpans.stream().noneMatch(span -> span.getSpanId() == expectedLinkedSpanId.longValue())) {
+            logger.warn("Indexed native span not found in transaction. transactionId:{} spanId:{}",
+                    linkServerTraceId, expectedLinkedSpanId);
+            return false;
+        }
         populateAgentName(linkedSpans);
 
-        final CallTree linkedTree = new SpanAligner(linkedSpans, filter, serviceTypeRegistryService).align();
+        // A linked OTel transaction must retain all of its spans even when the original
+        // request filter is scoped to a native agent. Otherwise the middle W3C segment
+        // can disappear from an Agent -> W3C -> Agent call tree.
+        final Predicate<SpanBo> linkedFilter = linkServerTraceId instanceof OtelServerTraceId
+                ? span -> true
+                : filter;
+        final CallTree linkedTree = new SpanAligner(linkedSpans, linkedFilter, serviceTypeRegistryService).align();
         if (linkedTree.isEmpty()) {
             logger.warn("Linked tree empty after alignment. linkServerTraceId:{}", linkServerTraceId);
             return false;
+        }
+
+        // Continue resolving W3C -> native associations inside an explicitly linked OTel
+        // transaction. This makes the graft operation composable across mixed trace segments.
+        if (linkServerTraceId instanceof OtelServerTraceId otelTraceId
+                && linkedTree instanceof SpanCallTree linkedSpanTree
+                && w3cTraceLinkIndexDao.isPresent()) {
+            graftW3cNativeLinks(linkedSpanTree, otelTraceId, linkedSpans,
+                    linkedFilter, columnGetCount, TraceState.State.COMPLETE);
         }
 
         mainSpanTree.setCursor(targetNode);
