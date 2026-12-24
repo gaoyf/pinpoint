@@ -18,6 +18,7 @@ package com.navercorp.pinpoint.collector.dao.hbase;
 
 import com.navercorp.pinpoint.common.hbase.HbaseTables;
 import com.navercorp.pinpoint.common.hbase.TableNameProvider;
+import com.navercorp.pinpoint.common.hbase.async.HbasePutWriter;
 import com.navercorp.pinpoint.common.server.bo.AttributeBo;
 import com.navercorp.pinpoint.common.server.bo.SpanBo;
 import com.navercorp.pinpoint.common.server.trace.PinpointServerTraceId;
@@ -26,7 +27,6 @@ import com.navercorp.pinpoint.common.trace.attribute.AttributeValueString;
 import org.apache.hadoop.hbase.TableName;
 import org.apache.hadoop.hbase.client.Put;
 import org.apache.hadoop.hbase.util.Bytes;
-import com.navercorp.pinpoint.common.hbase.async.HbasePutWriter;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
@@ -78,14 +78,14 @@ public class HbaseW3cTraceLinkIndexDao {
         String traceId = findStringAttribute(span.getAttributeBoList(), W3C_TRACE_ID_ATTRIBUTE);
         String parentSpanId = findStringAttribute(span.getAttributeBoList(), W3C_PARENT_SPAN_ID_ATTRIBUTE);
         if (!isHex(traceId, 32) || !isHex(parentSpanId, 16)) {
-            return CompletableFuture.completedFuture(null);
+            return Optional.empty();
         }
 
         final byte[] rowKey;
         try {
             rowKey = Bytes.add(HexFormat.of().parseHex(traceId), HexFormat.of().parseHex(parentSpanId));
         } catch (IllegalArgumentException e) {
-            return CompletableFuture.completedFuture(null);
+            return Optional.empty();
         }
 
         final byte[] qualifier = Bytes.add(
