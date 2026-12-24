@@ -154,8 +154,11 @@ class W3cMixedTraceSpanServiceTest {
 
         // The native -> W3C relationship is supplied by the existing explicit link path.
         // The W3C segment must then resolve its native child automatically through the index.
+        // Keep the main-trace filter scoped to the native caller: linked OTel spans must not
+        // inherit this filter or the middle segment would disappear from the rendered tree.
+        Predicate<SpanBo> nativeCallerFilter = span -> "native-a".equals(span.getAgentId());
         SpanResult result = spanService.selectSpanAndLink(
-                nativeUpstreamTraceId, INCLUDE_ALL, nativeUpstreamSpan.getSpanId(), middleW3cTraceId, UNLIMITED);
+                nativeUpstreamTraceId, nativeCallerFilter, nativeUpstreamSpan.getSpanId(), middleW3cTraceId, UNLIMITED);
 
         assertCallTree(result, nativeUpstreamSpan, middleW3cSpan, nativeDownstreamSpan);
     }
