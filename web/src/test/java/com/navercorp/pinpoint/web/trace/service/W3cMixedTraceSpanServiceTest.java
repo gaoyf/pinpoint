@@ -277,6 +277,7 @@ class W3cMixedTraceSpanServiceTest {
 
         SpanBo middleW3cSpan = span(TraceSourceType.OPENTELEMETRY, middleW3cTraceId, "otel-b",
                 middleOtelServerSpanId, -1L, 1100L);
+        middleW3cSpan.setServiceType(ServiceType.OPENTELEMETRY_SERVER.getCode());
         SpanEventBo middleOtelClientEvent = new SpanEventBo();
         middleOtelClientEvent.setSequence((short) 0);
         middleOtelClientEvent.setDepth(1);
