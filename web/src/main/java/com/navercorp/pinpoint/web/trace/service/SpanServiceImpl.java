@@ -417,6 +417,10 @@ public class SpanServiceImpl implements SpanService {
                 && w3cTraceLinkIndexDao.isPresent()
                 && mainTree instanceof SpanCallTree mainSpanTree) {
             matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, filter, columnGetCount, matchType);
+        } else if (transactionId instanceof PinpointServerTraceId
+                && nativeOtelTraceLinkIndexDao.isPresent()
+                && mainTree instanceof SpanCallTree mainSpanTree) {
+            matchType = graftNativeOtelLinks(mainSpanTree, transactionId, spans, filter, columnGetCount, matchType);
         }
 
         // Skip graft when link target equals main transaction; grafting would duplicate the tree under itself.
