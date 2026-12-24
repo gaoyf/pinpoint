@@ -200,7 +200,7 @@ public class SpanServiceImpl implements SpanService {
         }
 
         if (mainTree instanceof SpanCallTree mainSpanTree) {
-            matchType = graftW3cNativeLinks(mainSpanTree, transactionId, spans, columnGetCount, matchType);
+            matchType = graftW3cNativeLinks(mainSpanTree, transactionId, spans, filter, columnGetCount, matchType);
         }
 
         final CallTreeIterator callTreeIterator = mainTree.iterator();
@@ -212,6 +212,7 @@ public class SpanServiceImpl implements SpanService {
     private TraceState.State graftW3cNativeLinks(SpanCallTree mainSpanTree,
                                                       OtelServerTraceId transactionId,
                                                       List<SpanBo> spans,
+                                                      Predicate<SpanBo> mainSpanFilter,
                                                       ColumnGetCount columnGetCount,
                                                       TraceState.State matchType) {
         final Set<Long> checkedSpanIds = new HashSet<>();
@@ -219,6 +220,9 @@ public class SpanServiceImpl implements SpanService {
         final W3cTraceLinkIndexDao indexDao = w3cTraceLinkIndexDao.orElseThrow();
 
         for (SpanBo span : spans) {
+            if (!mainSpanFilter.test(span)) {
+                continue;
+            }
             final long parentSpanId = span.getSpanId();
             if (!checkedSpanIds.add(parentSpanId)) {
                 continue;
@@ -289,7 +293,7 @@ public class SpanServiceImpl implements SpanService {
         if (transactionId instanceof OtelServerTraceId otelTraceId
                 && w3cTraceLinkIndexDao.isPresent()
                 && mainTree instanceof SpanCallTree mainSpanTree) {
-            matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, columnGetCount, matchType);
+            matchType = graftW3cNativeLinks(mainSpanTree, otelTraceId, spans, filter, columnGetCount, matchType);
         }
 
         final CallTreeIterator callTreeIterator = mainTree.iterator();
